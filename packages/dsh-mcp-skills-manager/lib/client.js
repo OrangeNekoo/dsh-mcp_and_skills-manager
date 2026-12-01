@@ -82,6 +82,11 @@ window.__ModuleLoader__.load({
         'mcp.inactive': '未激活',
         'tag.project': '项目',
         'hint.isolation': '项目级 MCP 只在该项目的 agent preset 中生效，不影响其他项目或全局。',
+        'group.own': '本项目',
+        'group.shared': '全局（所有项目共用）',
+        'hint.globalScope': '这是全局条目，改它会影响所有项目。',
+        'hint.projectScope': '这是本项目的条目，只影响当前项目。',
+        'tag.globalShort': '全局',
         'hint.presetPick': '开启会话时选择 preset「{name}」，该项目的 MCP 才会加载。',
         'hint.presetIdle': '该项目还没有 MCP，保存第一个后会自动创建 preset。',
         'tag.global': '全局',
@@ -161,6 +166,11 @@ window.__ModuleLoader__.load({
         'mcp.inactive': 'Inactive',
         'tag.project': 'Project',
         'hint.isolation': 'Project MCP servers only load inside that project\u2019s agent preset; other projects and the global list stay untouched.',
+        'group.own': 'This project',
+        'group.shared': 'Global (shared by every project)',
+        'hint.globalScope': 'Global entry \u2014 changes here affect every project.',
+        'hint.projectScope': 'Project entry \u2014 changes here only affect the current project.',
+        'tag.globalShort': 'Global',
         'hint.presetPick': 'Pick the preset \u201c{name}\u201d when starting a session to load this project\u2019s MCP servers.',
         'hint.presetIdle': 'This project has no MCP servers yet; saving one creates its preset automatically.',
         'tag.global': 'Global',
@@ -260,6 +270,13 @@ window.__ModuleLoader__.load({
   cursor: pointer; text-align: left; }
 .msm-menu button:hover { background: var(--dsw-alias-bg-layer-2); }
 .msm-menu button[data-danger="true"] { color: var(--dsw-alias-state-error-primary); }
+.msm-group { display: flex; flex-direction: column; gap: 8px; }
+.msm-group + .msm-group { margin-top: 20px; }
+.msm-group-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.msm-group-title { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.msm-group-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.msm-tag[data-kind="global"] { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); }
+
 .msm-tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 10px; }
 .msm-tile { display: flex; flex-direction: column; gap: 7px; padding: 12px; border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1);
@@ -873,7 +890,7 @@ window.__ModuleLoader__.load({
           server.name,
           server.scope === 'project'
             ? h('span', { className: 'msm-tag', 'data-kind': 'project' }, t('tag.project'))
-            : null),
+            : h('span', { className: 'msm-tag', 'data-kind': 'global' }, t('tag.globalShort'))),
         h(StatusBadge, { state: status.state, error: status.error, rawState: status.rawState, t })),
       h('div', { className: 'msm-tile-target', title: target }, target || '\u2014'),
       h('div', { className: 'msm-tile-foot' },
@@ -1302,6 +1319,21 @@ window.__ModuleLoader__.load({
         })
       }
 
+      // 拆成两组：本项目 / 全局。选中项目时两组都要出现并各自标注，
+      // 这样用户一眼能看出自己操作的是哪一层。
+      const groups = useMemo(() => {
+        const own = []
+        const shared = []
+        for (const server of filtered) {
+          if (server.scope === 'project') own.push(server)
+          else shared.push(server)
+        }
+        return [
+          { key: 'own', title: t('group.own'), hint: t('hint.projectScope'), items: own },
+          { key: 'shared', title: t('group.shared'), hint: t('hint.globalScope'), items: shared },
+        ]
+      }, [filtered, t])
+
       const isolationNote = activeProject
         ? h('div', { className: 'msm-banner', 'data-kind': 'info' },
           h('div', null, t('hint.isolation')),
@@ -1330,20 +1362,44 @@ window.__ModuleLoader__.load({
           }),
           h(Button, { variant: 'primary', onClick: openNew }, `+ ${t('action.create')}`)),
         isolationNote,
-        h('div', { className: 'msm-body' },
-          filtered.length === 0
-            ? h('div', { className: 'msm-empty' }, t('empty.mcp'))
-            : h('div', { className: 'msm-tile-grid' },
-              filtered.map((server) => h(McpTile, {
-                key: `${server.scope}:${server.projectId || ''}:${server.name}`,
-                server,
-                t,
-                onOpen: openExisting,
-                onRetry: retryServer,
-                retrying: retrying === (server.scope === 'project'
-                  ? `${server.projectId || ''}:${server.name}`
-                  : `global:${server.name}`),
-              })))))
+        h(McpList, {
+          groups,
+          t,
+          retrying,
+          onOpen: openExisting,
+          onRetry: retryServer,
+        }))
+    }
+
+    /**
+     * 分组渲染 MCP 卡片。
+     *
+     * 全局条目和项目条目可能同名（比如都叫 github），平铺在一起时用户
+     * 分不清自己点的是哪一层，很容易在项目视图里误改了全局配置。
+     * 这里按归属明确分组并标注，标题就直接说明影响范围。
+     */
+    function McpList(props) {
+      const { groups, t, retrying, onOpen, onRetry } = props
+      const total = groups.reduce((sum, group) => sum + group.items.length, 0)
+      if (total === 0) return h('div', { className: 'msm-empty' }, t('empty.mcp'))
+      return h('div', { className: 'msm-body' }, groups.map((group) => {
+        if (group.items.length === 0) return null
+        return h('section', { key: group.key, className: 'msm-group' },
+          h('div', { className: 'msm-group-head' },
+            h('span', { className: 'msm-group-title' }, group.title),
+            h('span', { className: 'msm-group-hint' }, group.hint)),
+          h('div', { className: 'msm-tile-grid' },
+            group.items.map((server) => h(McpTile, {
+              key: `${server.scope}:${server.projectId || ''}:${server.name}`,
+              server,
+              t,
+              onOpen,
+              onRetry,
+              retrying: retrying === (server.scope === 'project'
+                ? `${server.projectId || ''}:${server.name}`
+                : `global:${server.name}`),
+            }))))
+      }))
     }
 
     /* ------------------------------------------------------------------ section */

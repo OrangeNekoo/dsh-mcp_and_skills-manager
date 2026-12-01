@@ -97,15 +97,21 @@ function text(node) {
   return ''
 }
 
-// McpTile 是函数型子元素，要展开才能看到它的 foot 里是哪个项目
+// 卡片现在包在 McpList 分组里，需要展开函数型子元素才能看到 McpTile
 function inspect(node, out) {
   if (!node || typeof node !== 'object') return out
   if (Array.isArray(node)) { for (const n of node) inspect(n, out); return out }
   if (node.$$el) {
-    if (typeof node.type === 'function' && node.type.name === 'McpTile') {
-      const server = node.props.server
-      out.push({ name: server.name, project: server.projectName || '', state: server.status.state })
-      return out
+    if (typeof node.type === 'function') {
+      if (node.type.name === 'McpTile') {
+        const server = node.props.server
+        out.push({ name: server.name, project: server.projectName || '', state: server.status.state })
+        return out
+      }
+      // 展开 McpList 这类包装组件
+      hookIndex = 0
+      hookState.length = 0
+      return inspect(node.type(node.props), out)
     }
     inspect(node.props && node.props.children, out)
   }
@@ -139,6 +145,62 @@ const treeB = INT.McpPane({ state, t, reload: async () => {}, projectRoot: 'C:/B
 const tilesB = inspect(treeB, [])
 const bTile = tilesB.find((tile) => tile.project === 'B')
 assert('项目 B 的 context7 显示为已连接而非已停用', bTile && bTile.state === 'connected')
+
+// ---- 同名条目必须分组显示，避免用户分不清点的是哪一层 ----
+function expand(node) {
+  if (!node || typeof node !== 'object') return node
+  if (Array.isArray(node)) return node.map(expand)
+  if (!node.$$el) return node
+  if (typeof node.type === 'function') {
+    hookIndex = 0
+    hookState.length = 0
+    return expand(node.type(node.props))
+  }
+  return { $$el: true, type: node.type, props: { ...node.props, children: expand(node.props.children) } }
+}
+
+function textOf(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (node.$$el) return textOf(node.props.children)
+  return ''
+}
+
+function tileCountIn(node) {
+  let count = 0
+  const scan = (n) => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) { n.forEach(scan); return }
+    if (!n.$$el) return
+    if (n.props && n.props.className === 'msm-tile') count++
+    scan(n.props && n.props.children)
+  }
+  scan(node)
+  return count
+}
+
+hookIndex = 0
+hookState.length = 0
+const treeA2 = expand(INT.McpPane({ state, t, reload: async () => {}, projectRoot: 'C:/A' }))
+
+const groupNodes = []
+const findGroups = (n) => {
+  if (!n || typeof n !== 'object') return
+  if (Array.isArray(n)) { n.forEach(findGroups); return }
+  if (!n.$$el) return
+  if (n.props && n.props.className === 'msm-group') groupNodes.push(n)
+  findGroups(n.props && n.props.children)
+}
+findGroups(treeA2)
+
+console.log('\n选中项目 A 时的分组数 ->', groupNodes.length)
+assert('渲染出两个分组', groupNodes.length === 2)
+const titles = groupNodes.map((n) => textOf(n))
+assert('第一组是本项目', Boolean(titles[0] && titles[0].startsWith('group.own')))
+assert('第二组是全局', Boolean(titles[1] && titles[1].startsWith('group.shared')))
+assert('本项目组里有卡片', tileCountIn(groupNodes[0]) === 1)
+assert('全局组里有卡片', tileCountIn(groupNodes[1]) === 1)
 
 console.log('')
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1) }
