@@ -1,0 +1,34 @@
+{
+  "name": "@local/dsh-mcp-skills-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Visual manager for MCP servers and Skills inside DeepSeek Harness settings.",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./icon": "./assets/icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "locale",
+    "docs",
+    "cordis.patch.yml",
+    "package.json"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

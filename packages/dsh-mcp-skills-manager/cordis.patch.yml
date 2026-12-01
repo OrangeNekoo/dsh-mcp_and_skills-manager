@@ -1,0 +1,3 @@
+- insert:
+    - id: mcp-skills-manager
+      name: '@local/dsh-mcp-skills-manager'
