@@ -1123,16 +1123,26 @@ window.__ModuleLoader__.load({
       const [retrying, setRetrying] = useState('')
 
       const servers = state.mcp || []
+
+      // 当前选中的项目。项目级 MCP 是每个项目各自一份的，
+      // 列表必须只显示本项目的那些，否则切到项目 B 时会看到项目 A 里
+      // 同名条目的停用状态，误以为 B 也被停用了。
+      const activeProject = projectRoot
+        ? (state.projects || []).find((p) => p.root === projectRoot)
+        : null
+
       const filtered = useMemo(() => {
         const q = query.trim().toLowerCase()
         return servers.filter((server) => {
           if (filter === 'project' && server.scope !== 'project') return false
           if (filter === 'global' && server.scope !== 'global') return false
+          // 选中了某个项目时，其他项目的私有条目一律不显示。
+          if (activeProject && server.scope === 'project' && server.projectRoot !== activeProject.root) return false
           if (!q) return true
           return `${server.name} ${server.url} ${server.command} ${server.projectName || ''}`
             .toLowerCase().includes(q)
         })
-      }, [servers, query, filter])
+      }, [servers, query, filter, activeProject])
 
       // DSH 的配置热重载是异步的：写入 patch 后要等 HMR 重建插件行，
       // MCP 真正连上还会再晚一点。这里在后台做一段阶梯刷新，让卡片自己追上
@@ -1166,6 +1176,19 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }, [reload, settle])
+
+      // 切换项目时收起编辑器：草稿里还带着上一个项目的条目，
+      // 留着会让人以为正在编辑的是新项目的东西。
+      // 同时清掉排队的后台刷新，否则旧项目那批 setTimeout 还会触发 reload，
+      // 把列表又刷回上一个项目的状态。
+      useEffect(() => {
+        setDraft(null)
+        setError('')
+        setNotice('')
+        for (const timer of stepsRef.current) clearTimeout(timer)
+        stepsRef.current = []
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [projectRoot])
 
       const retryServer = useCallback(async (server) => {
         const key = server.scope === 'project' ? `${server.projectId || ''}:${server.name}` : `global:${server.name}`
@@ -1279,11 +1302,6 @@ window.__ModuleLoader__.load({
         })
       }
 
-      // 用户选中某个项目时，把该项目对应的 preset 名字亮出来，
-      // 否则用户会以为项目级 MCP 是自动按目录生效的。
-      const activeProject = projectRoot
-        ? (state.projects || []).find((p) => p.root === projectRoot)
-        : null
       const isolationNote = activeProject
         ? h('div', { className: 'msm-banner', 'data-kind': 'info' },
           h('div', null, t('hint.isolation')),
