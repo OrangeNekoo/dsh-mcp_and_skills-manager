@@ -1,69 +1,82 @@
-# dsh-mcp-skills-manager
+[简体中文](README.md) | [English](README.en.md)
 
-DSH（DeepSeek Harness）的可视化管理插件，在**设置 → MCP 与技能**中提供 MCP 服务器与 Agent 技能的图形化管控。桌面端与自部署 Web 界面通用。
+# MCP 与技能管理器
 
-## 功能
+在 DeepSeek Harness（DSH）的设置中，用同一个界面管理 **MCP 服务器**和 **Agent Skills**。查看全局与项目技能，为不同项目配置独立的 MCP，并按需继承、停用或排除用户级服务器。
 
-### 技能面板
-- 汇总所有项目的项目级技能与全局技能，按来源分组显示。
-- 搜索、按范围过滤（全部 / 项目 / 全局）。
-- 点击行查看详情：frontmatter、正文、同目录文件清单。
-- 右键菜单：重命名、复制、删除。
+插件适用于 DSH 桌面端和自部署 Web 界面，跟随 DSH 的明暗主题。
 
-### MCP 面板
-- 「用户配置」列出用户级 MCP。选中项目后，列表显示该项目的独有条目及从用户配置继承的条目，不再重复列出可编辑的用户级卡片。
-- 项目内停用继承条目，只影响该项目；重新启用可恢复继承。项目内删除继承条目会将它从本项目排除，不会删除用户配置，也不影响其他项目。
-- 独有条目带「项目」标记，继承条目带「继承」标记。卡片显示已连接、连接中、连接失败或已停用；可独立重连的失败条目提供重试按钮。
-- 点击新建或已有条目可配置传输方式、命令或 URL、环境变量、请求头、超时和启用状态。继承条目始终在当前项目内编辑。
+## 功能概览
 
-## 架构
+| 功能 | 说明 |
+| --- | --- |
+| Skill 管理 | 按项目或全局来源浏览、搜索，查看技能详情，重命名、复制或删除技能。 |
+| MCP 管理 | 创建、编辑、启用或停用服务器，查看连接状态，并在支持时重试失败的连接。 |
+| 项目独立配置 | 在用户配置之外，为每个项目管理独有服务器和继承项的覆盖。 |
 
-### 全局 MCP
-直接读写 home 级 `~/.dsh/cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 行，保留注释与 `!!js` 表达式。
+## Skill 管理
 
-### 项目继承与会话隔离
+进入 **设置 → MCP 与技能**，选择技能面板：
 
-没有独有条目或覆盖的项目直接使用 DSH 继承的用户工具，不会重复启动 MCP 连接。本插件只在项目保存了独有条目、停用覆盖或排除记录时，为它动态注册 `<项目名> (MCP)` Agent 预设。独有连接挂在该预设内；停用或排除继承项则通过 DSH 的作用域工具限制实现。
+- 汇总项目级与全局技能，可按名称、描述或来源搜索，并按「全部 / 项目 / 全局」筛选。
+- 点击技能查看 frontmatter、正文及同目录文件。
+- 右键技能进行重命名、复制或删除；删除前需要确认。
+- 技能名称须使用 kebab-case，例如 `code-review`。重命名时会同步更新 `SKILL.md` 的 `name` 字段。
 
-在**设置 → MCP 与技能**保存后，项目列表立即反映配置。要让会话使用项目设置，请选择页面提示的 Agent 预设。已打开的会话可能仍使用旧版本；请重新选择预设，或用新预设开启新会话。
+插件只允许操作受管理技能目录中的条目；复制时不会覆盖已有目标。
 
-### 与 DSH 的集成点
-- 只使用 `ctx.get()` 惰性取服务（`agentPresets`、`tools`、`skills`），不硬依赖包解析。
-- preset 句柄通过 `Symbol.for('dsh-mcp-skills-manager.presets')` 跨实例共享，配合 `forceDropPreset()` 兜底，避免热重载留下孤儿定义。
-- Host 通过 `ctx.webServer` 提供 `/api/dsh-mcp-skills`，并通过 `ctx.connection.requestRejection()` 复用 DSH 的来源校验与会话鉴权。客户端使用同源相对路径，适用于桌面的 `dsh-app://` 协议代理和自部署 Web。
-- 界面使用 DSH 主题 token 与原生分段控件规格，跟随明暗主题。
+## MCP 服务器管理
 
-## 目录结构
+在 MCP 面板的「用户配置」中管理用户级服务器。新建或打开服务器后，可配置：
 
-```
-packages/dsh-mcp-skills-manager/
-  package.json          插件清单（dsh.bundle.patch + dsh.client）
-  cordis.patch.yml      bundle 插入行
-  lib/index.js          Host 半：HTTP 路由、preset 管理、技能读写
-  lib/client.js         Client 半：设置页 React 组件
-  lib/patch-yaml.js     YAML 行级读写，保留注释与 !!js
-  assets/standard.patch.yml   标准预设快照
-  locale/{zh,en}.json   界面词条
-  docs/DETAIL.md        插件详情文档
-```
+- **stdio**：命令、参数、环境变量和工作目录。
+- **streamable-http**：服务器 URL 和请求头。
+- 启用状态、启动超时和工具调用超时。
 
-## 开发
+卡片显示连接状态；对支持独立重连的失败连接，可使用重试按钮。服务器名称使用字母、数字、下划线或连字符，长度为 1–32 个字符。
+
+## 不同项目的独立管理
+
+在 MCP 面板选择项目后，可以同时查看该项目**独有**的服务器和从用户配置**继承**的服务器：
+
+1. 为当前项目添加独有服务器，其他项目不会因此获得该服务器。
+2. 在当前项目停用继承的服务器，只影响当前项目；重新启用可恢复继承。
+3. 从当前项目删除继承项，会将其从该项目排除，不会删除用户配置，也不会影响其他项目。
+4. 保存项目配置后，在会话中选择页面提示的 `<项目名> (MCP)` Agent 预设。已打开的会话可能需要重新选择预设或开启新会话。
+
+没有独有配置或覆盖的项目直接继承用户 MCP，不会重复启动连接。项目配置保存后列表立即更新；用户级配置变更的生效时机取决于 DSH 的运行状态，未生效时请重启 DSH。
+
+## 使用与配置位置
+
+插件加载后，从 **设置 → MCP 与技能**进入管理页面。本仓库中的插件包为 `packages/dsh-mcp-skills-manager`；其清单目前标记为私有包，仓库未提供公开发布版的安装命令。
+
+| 数据 | 位置 |
+| --- | --- |
+| 用户级 MCP | `~/.dsh/cordis.patch.yml` |
+| 项目级 MCP 覆盖 | `~/.dsh/mcp-skills-manager/projects.json` |
+| 常见全局技能目录 | `~/.dsh/skills`、`~/.agents/skills` |
+| 项目技能目录 | `<项目>/.dsh/skills`、`<项目>/.agents/skills` |
+
+上述为默认位置；实际路径取决于 DSH 配置和环境。全局 MCP 配置采用行级修改，以保留其他配置、注释和 `!!js` 表达式。
+
+## 开发与验证
+
+主要实现位于 `packages/dsh-mcp-skills-manager/`：`lib/index.js` 提供 Host 路由与项目预设管理，`lib/client.js` 提供设置界面，`lib/patch-yaml.js` 负责 YAML 行级读写，`locale/` 包含中英文界面词条。
+
+运行仓库自检：
 
 ```bash
 bash tools/verify-all.sh
 ```
 
-验证脚本检查 JavaScript 语法、双语词条、主题 token、Host 路由、客户端组件渲染、作用域分发和项目继承。Host 测试使用临时配置，不会修改实际的用户 MCP。Windows 桌面安装还可用 `ELECTRON_RUN_AS_NODE=1` 调用 DSH 的 Electron 可执行文件，传入 `tools/native-scope-test.cjs` 和安装的 `resources` 目录，验证实际 DSH 加载器、Agent 预设注册表和工具注册表中的项目会话隔离。
-
-改完源码需重载插件：
-
-```
-plugin_manager set_plugin target='include:mcp-skills-manager' enabled=false
-plugin_manager set_plugin target='include:mcp-skills-manager' enabled=true
-```
+自检覆盖语法、双语词条、主题 token、Host 路由、客户端渲染、作用域分发和项目继承。主题 token 对比依赖 `.ref/src/fe-index.css`；该文件不存在时会跳过该项。Host 测试使用临时配置，不修改实际用户 MCP。
 
 ## 已知限制
 
-- 项目级 MCP 的工具握手状态在 preset 作用域内，插件只能观察到 preset 是否注册成功，无法读取具体的工具清单。
-- 全局配置的变更是否热更新取决于 DSH 的运行状态；如未生效，请重启 DSH。项目列表保存后更新，已打开的会话可能需要重新选择预设或另开会话。
-- `tools/check-tokens3.mjs` 需要 `.ref/src/fe-index.css`（从 DSH 前端产物解包得到）才能比对主题 token，缺失时自动跳过。
+- 项目级 MCP 的工具握手发生在预设作用域内；插件可观察预设注册状态，但不能读取具体工具清单。
+- 会话必须使用对应的项目预设才能应用项目覆盖；已打开的会话可能仍使用旧预设。
+- 用户级配置是否热更新取决于 DSH 的运行状态。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE)。

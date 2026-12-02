@@ -1,0 +1,82 @@
+[简体中文](README.md) | [English](README.en.md)
+
+# MCP & Skills Manager
+
+Manage **MCP servers** and **Agent Skills** together in DeepSeek Harness (DSH) settings. Browse global and project skills, configure servers for individual projects, and inherit, disable, or exclude user-level servers as needed.
+
+The plugin works in the DSH desktop app and self-hosted Web UI and follows the DSH light and dark themes.
+
+## Features
+
+| Feature | Description |
+| --- | --- |
+| Skill management | Browse and search project and global skills, inspect their details, and rename, copy, or delete them. |
+| MCP management | Create, edit, enable, and disable servers, inspect connection status, and retry failed connections when supported. |
+| Per-project configuration | Manage project-specific servers and overrides for inherited user servers. |
+
+## Manage skills
+
+Open **Settings → MCP & Skills** and select the skills panel:
+
+- Browse project and global skills together; search by name, description, or source, and filter by all, project, or global scope.
+- Select a skill to inspect its frontmatter, body, and files in the same directory.
+- Right-click a skill to rename, copy, or delete it. Deletion requires confirmation.
+- Skill names must use kebab-case, such as `code-review`. Renaming also updates the `name` field in `SKILL.md`.
+
+Operations are limited to managed skill directories. Copying does not overwrite an existing destination.
+
+## Manage MCP servers
+
+In the MCP panel, select **User configuration** to manage user-level servers. Create or open a server to configure:
+
+- **stdio**: command, arguments, environment variables, and working directory.
+- **streamable-http**: server URL and request headers.
+- Enabled state, startup timeout, and tool-call timeout.
+
+Cards show connection status; failed connections that support independent reconnection can be retried. Server names use letters, digits, underscores, or hyphens and must be 1–32 characters long.
+
+## Manage projects independently
+
+Select a project in the MCP panel to see its **project-specific** servers alongside servers **inherited** from the user configuration:
+
+1. Add a server specific to the selected project without adding it to other projects.
+2. Disable an inherited server only for the selected project; re-enable it to restore inheritance.
+3. Delete an inherited entry from the project to exclude it there, without deleting the user configuration or affecting other projects.
+4. After saving project settings, select the `<project name> (MCP)` agent preset indicated on the page for the session. Existing sessions may need the preset reselected or a new session.
+
+Projects without their own entries or overrides inherit user MCP servers directly, without starting duplicate connections. The project list updates after saving; when a user-level configuration change does not take effect, restart DSH.
+
+## Usage and configuration locations
+
+Once the plugin is loaded, open **Settings → MCP & Skills**. The plugin package is in `packages/dsh-mcp-skills-manager` in this repository. Its manifest currently marks it as private, and this repository does not provide an installation command for a public release.
+
+| Data | Location |
+| --- | --- |
+| User-level MCP | `~/.dsh/cordis.patch.yml` |
+| Project MCP overrides | `~/.dsh/mcp-skills-manager/projects.json` |
+| Common global skill directories | `~/.dsh/skills`, `~/.agents/skills` |
+| Project skill directories | `<project>/.dsh/skills`, `<project>/.agents/skills` |
+
+These are default locations; actual paths depend on DSH configuration and environment. User-level MCP configuration is edited at the line level to preserve other settings, comments, and `!!js` expressions.
+
+## Development and verification
+
+The main implementation lives in `packages/dsh-mcp-skills-manager/`: `lib/index.js` provides Host routes and project preset management, `lib/client.js` provides the settings UI, `lib/patch-yaml.js` edits YAML lines, and `locale/` contains the Chinese and English UI strings.
+
+Run the repository checks:
+
+```bash
+bash tools/verify-all.sh
+```
+
+The checks cover syntax, locale parity, theme tokens, Host routes, client rendering, scoped dispatch, and project inheritance. The theme-token comparison requires `.ref/src/fe-index.css` and is skipped if that file is absent. Host tests use temporary configuration and do not modify the user's MCP configuration.
+
+## Known limitations
+
+- Project MCP tool handshakes occur inside the preset scope. The plugin can observe preset registration, but not the individual tool list.
+- A session must use the corresponding project preset for project overrides to apply. An existing session may still use an older preset.
+- Whether user-level changes take effect without restarting depends on the DSH runtime state.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).
