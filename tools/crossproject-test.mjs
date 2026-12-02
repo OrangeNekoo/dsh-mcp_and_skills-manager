@@ -80,6 +80,11 @@ const state = {
       name: 'context7', enabled: true, transport: 'streamable-http', url: 'https://x',
       status: { state: 'connected' },
     },
+    ...['A', 'B'].map((name) => ({
+      scope: 'project', projectId: name.toLowerCase(), projectName: name, projectRoot: 'C:/' + name,
+      name: 'deepwiki', enabled: name === 'B', transport: 'stdio', inherited: true,
+      command: 'npx', status: { state: name === 'B' ? 'connected' : 'disabled' },
+    })),
     {
       scope: 'global', name: 'deepwiki', enabled: true, transport: 'stdio',
       command: 'npx', status: { state: 'connected' },
@@ -125,9 +130,9 @@ const assert = (label, ok) => {
 }
 
 for (const scenario of [
-  { root: 'C:/B', label: '选中项目 B', expect: ['B/context7', 'global/deepwiki'] },
-  { root: 'C:/A', label: '选中项目 A', expect: ['A/context7', 'global/deepwiki'] },
-  { root: '', label: '未选项目（全部）', expect: ['A/context7', 'B/context7', 'global/deepwiki'] },
+  { root: 'C:/B', label: '选中项目 B', expect: ['B/context7', 'B/deepwiki'] },
+  { root: 'C:/A', label: '选中项目 A', expect: ['A/context7', 'A/deepwiki'] },
+  { root: '', label: '用户配置', expect: ['global/deepwiki'] },
 ]) {
   hookIndex = 0
   hookState.length = 0
@@ -143,8 +148,8 @@ hookIndex = 0
 hookState.length = 0
 const treeB = INT.McpPane({ state, t, reload: async () => {}, projectRoot: 'C:/B' })
 const tilesB = inspect(treeB, [])
-const bTile = tilesB.find((tile) => tile.project === 'B')
-assert('项目 B 的 context7 显示为已连接而非已停用', bTile && bTile.state === 'connected')
+const bTile = tilesB.find((tile) => tile.project === 'B' && tile.name === 'deepwiki')
+assert('项目 B 的继承项显示为已连接而非已停用', bTile && bTile.state === 'connected')
 
 // ---- 同名条目必须分组显示，避免用户分不清点的是哪一层 ----
 function expand(node) {
@@ -198,9 +203,9 @@ console.log('\n选中项目 A 时的分组数 ->', groupNodes.length)
 assert('渲染出两个分组', groupNodes.length === 2)
 const titles = groupNodes.map((n) => textOf(n))
 assert('第一组是本项目', Boolean(titles[0] && titles[0].startsWith('group.own')))
-assert('第二组是全局', Boolean(titles[1] && titles[1].startsWith('group.shared')))
+assert('第二组是用户配置继承项', Boolean(titles[1] && titles[1].startsWith('group.inherited')))
 assert('本项目组里有卡片', tileCountIn(groupNodes[0]) === 1)
-assert('全局组里有卡片', tileCountIn(groupNodes[1]) === 1)
+assert('继承组里只有一张卡片，没有第二张全局卡片', tileCountIn(groupNodes[1]) === 1)
 
 console.log('')
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1) }

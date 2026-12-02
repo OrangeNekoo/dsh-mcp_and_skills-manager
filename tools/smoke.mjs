@@ -67,7 +67,15 @@ process.env.DSH_AGENTS_HOME = agentsHome
 let routeHandler = null
 const disposers = []
 
+const remoteOrigin = 'https://dsh.example.test'
 const fakeCtx = {
+  connection: {
+    requestRejection({ headers }) {
+      if (headers.origin && headers.origin !== remoteOrigin) return 403
+      if (headers.cookie !== 'test-dsh-session=trusted') return 401
+      return undefined
+    },
+  },
   webServer: {
     register(route) {
       routeHandler = route.handler
@@ -129,12 +137,13 @@ function makeRes() {
   }
 }
 
-async function call(method, urlPath, body) {
+const sessionCookie = 'test-dsh-session=trusted'
+async function call(method, urlPath, body, headers = { host: '127.0.0.1:1234', cookie: sessionCookie }) {
   const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')]
   const req = {
     method,
     url: urlPath,
-    headers: { origin: 'http://127.0.0.1:1234', host: '127.0.0.1:1234' },
+    headers,
     async *[Symbol.asyncIterator]() {
       for (const chunk of chunks) yield chunk
     },
@@ -158,7 +167,16 @@ check('exports apply()', typeof mod.apply === 'function')
 mod.apply(fakeCtx, {})
 check('route registered', typeof routeHandler === 'function')
 
-const state = await call('GET', `/api/dsh-mcp-skills/state?cwd=${encodeURIComponent(projectRoot)}`)
+const statePath = `/api/dsh-mcp-skills/state?cwd=${encodeURIComponent(projectRoot)}`
+const noSession = await call('GET', statePath, undefined, { host: '127.0.0.1:1234' })
+check('unauthenticated state is rejected', noSession.code === 401)
+const foreign = await call('POST', '/api/dsh-mcp-skills/mcp/toggle', { name: 'deepwiki', enabled: false }, {
+  host: 'dsh.example.test', origin: 'https://other.example.test', cookie: sessionCookie,
+})
+check('untrusted origin cannot write settings', foreign.code === 403)
+const remote = await call('GET', statePath, undefined, { host: 'dsh.example.test', origin: remoteOrigin, cookie: sessionCookie })
+check('authenticated self-hosted Web origin is accepted', remote.code === 200)
+const state = await call('GET', statePath)
 check('GET /state 200', state.code === 200, state)
 check('state.ok', state.payload?.ok === true)
 check('skills grouped', (state.payload?.skills || []).length === 2, state.payload?.skills)
@@ -172,7 +190,8 @@ check(
   state.payload?.skills?.find((s) => s.name === 'global-skill')?.scope === 'global',
   state.payload?.skills,
 )
-check('mcp rows', (state.payload?.mcp || []).length === 2, state.payload?.mcp?.map((m) => m.name))
+check('global MCP rows', state.payload?.mcp?.filter((m) => m.scope === 'global').length === 2)
+check('project inherits both global MCP rows', state.payload?.mcp?.filter((m) => m.projectRoot === projectRoot && m.inherited).length === 2)
 
 /* ---- create a global MCP ---- */
 const created = await call('POST', '/api/dsh-mcp-skills/mcp/save', {

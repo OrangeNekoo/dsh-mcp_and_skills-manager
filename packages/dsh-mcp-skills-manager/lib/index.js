@@ -9,8 +9,7 @@
  *      · global MCP  → `$DSH_HOME/cordis.patch.yml` rows of @deepseek-ai/dsh-mcp-client
  *      · skills      → the directories reported by ctx.skills (project / user / custom / bundled)
  *      · live status → ctx.mcpManager
- *  - project-scoped MCP servers are owned by this plugin and registered live through
- *    ctx.mcpManager.register(), so they can be enabled/disabled without a restart.
+ *  - project overrides and exclusions are scoped to individual agent presets.
  */
 
 import { existsSync } from 'node:fs'
@@ -18,6 +17,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   emitRow,
@@ -33,6 +33,7 @@ import {
 const NAME = 'dsh-mcp-skills-manager'
 const API_PREFIX = '/api/dsh-mcp-skills'
 const MCP_CLIENT_PKG = '@deepseek-ai/dsh-mcp-client'
+const PROJECT_MASK_PKG = '@local/dsh-mcp-skills-manager/scope-guard'
 const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 /** 每个项目独占的 agent preset id 前缀。 */
@@ -402,22 +403,11 @@ async function readBody(req) {
   return JSON.parse(text)
 }
 
-function originAllowed(origin) {
-  if (!origin || origin === 'null') return true
-  if (origin === 'dsh-app://app') return true
-  try {
-    const { hostname } = new URL(origin)
-    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
-  } catch {
-    return false
-  }
-}
-
 /* ----------------------------------------------------------------- apply -- */
 
 export const name = NAME
 
-export const inject = ['webServer']
+export const inject = ['webServer', 'connection']
 
 export function apply(ctx, config = {}) {
   const log = (...args) => {
@@ -581,17 +571,19 @@ export function apply(ctx, config = {}) {
 
     for (const project of store.projects) {
       if (project.enabled === false) continue
-      const servers = (project.servers || []).filter((server) => server.enabled !== false)
-      if (servers.length === 0) continue
-      wanted.set(presetIdFor(project.id), { project, servers })
+      const overrides = project.servers || []
+      const servers = overrides.filter((server) => !server.excluded && !server.inherit && server.enabled !== false)
+      const masked = overrides.filter((server) => server.excluded || server.enabled === false).map((server) => server.name)
+      if (servers.length === 0 && masked.length === 0) continue
+      wanted.set(presetIdFor(project.id), { project, servers, masked })
     }
 
     // 注销已经不该存在的 preset（项目被删、被停用或服务器全部移除）。
-    for (const [presetId, dispose] of projectPresets) {
+    for (const [presetId, record] of projectPresets) {
       if (wanted.has(presetId)) continue
       projectPresets.delete(presetId)
       try {
-        await dispose()
+        await record.dispose()
       } catch (error) {
         log('preset dispose failed', presetId, String(error?.message || error))
       }
@@ -602,8 +594,8 @@ export function apply(ctx, config = {}) {
       return
     }
 
-    for (const [presetId, { project, servers }] of wanted) {
-      const signature = JSON.stringify(servers)
+    for (const [presetId, { project, servers, masked }] of wanted) {
+      const signature = JSON.stringify({ servers, masked })
       const existing = projectPresets.get(presetId)
       if (existing && existing.signature === signature) continue
       if (existing) {
@@ -615,7 +607,7 @@ export function apply(ctx, config = {}) {
         }
       }
       try {
-        const definition = await buildProjectPreset(project, servers)
+        const definition = await buildProjectPreset(project, servers, masked)
         let dispose
         try {
           dispose = await registry.register(definition)
@@ -626,7 +618,7 @@ export function apply(ctx, config = {}) {
           dispose = await registry.register(definition)
         }
         projectPresets.set(presetId, { signature, dispose, owner: instanceId })
-        for (const server of servers) markWarming(presetId)
+        markWarming(presetId)
       } catch (error) {
         log('preset register failed', presetId, String(error?.message || error))
         // 保留一条失败记录，让界面能显示诊断而不是静默消失。
@@ -672,7 +664,7 @@ export function apply(ctx, config = {}) {
         id: `${slugify(path.basename(resolved)) || 'project'}-${shortHash(resolved)}`,
         name: path.basename(resolved) || resolved,
         root: resolved,
-        enabled: false,
+        enabled: true,
         servers: [],
         discovered: true,
       })
@@ -895,9 +887,12 @@ export function apply(ctx, config = {}) {
   }
 
   /** 项目 preset 的完整定义：标准能力 + 该项目的 MCP 行。 */
-  async function buildProjectPreset(project, servers) {
+  async function buildProjectPreset(project, servers, masked) {
     const base = await basePresetPlugins()
     const plugins = base.map(clonePlugin)
+    if (masked.length > 0) plugins.push({
+      id: 'project-mcp-mask', name: PROJECT_MASK_PKG, config: { servers: masked },
+    })
     for (const server of servers) {
       const entry = normalizeEntry(server)
       const config = { serverName: server.name }
@@ -1151,15 +1146,13 @@ export function apply(ctx, config = {}) {
         })
       }
       for (const view of views) {
-        // 项目级服务器不再注册进全局 mcp-manager，这里只保留真正的全局条目。
-        if (view.name.includes('__')) continue
         if (globals.some((item) => item.name === view.name)) continue
         if (!view.configured) continue
         globals.push({
           id: view.name,
           name: view.name,
           scope: 'global',
-          enabled: true,
+          enabled: view.status?.state !== 'disabled',
           transport: 'streamable-http',
           command: '',
           args: [],
@@ -1167,7 +1160,7 @@ export function apply(ctx, config = {}) {
           cwd: '',
           url: '',
           headers: {},
-          status: statusOf(view, 0, true, view.name),
+          status: statusOf(view, 0, view.status?.state !== 'disabled', view.name),
           origin: 'mcp-manager',
           file,
         })
@@ -1178,19 +1171,29 @@ export function apply(ctx, config = {}) {
 
     const projects = await collectProjects(cwd)
     const projectServers = []
+    const userServers = new Map(globals.map((server) => [server.name, server]))
     for (const project of projects) {
-      for (const server of project.servers || []) {
+      const overrides = new Map((project.servers || []).map((server) => [server.name, server]))
+      for (const name of new Set([...userServers.keys(), ...overrides.keys()])) {
+        const baseline = userServers.get(name)
+        const override = overrides.get(name)
+        if (override?.excluded || (!baseline && override?.inherit)) continue
+        const inherited = !override || override.inherit === true
+        const server = inherited ? baseline : override
+        const enabled = inherited ? baseline.enabled && override?.enabled !== false : server.enabled !== false
         projectServers.push({
-          id: `${project.id}:${server.name}`,
-          name: server.name,
+          ...normalizeEntry(server),
+          id: project.id + ':' + name,
+          name,
           scope: 'project',
           projectId: project.id,
           projectName: project.name,
           projectRoot: project.root,
           projectEnabled: project.enabled !== false,
-          ...normalizeEntry(server),
-          enabled: server.enabled !== false,
-          status: presetStatusFor(project.id, server.name, server.enabled !== false, project.enabled !== false),
+          enabled,
+          inherited,
+          editable: !inherited || baseline.origin === 'patch',
+          status: inherited && enabled ? baseline.status : presetStatusFor(project.id, name, enabled, project.enabled !== false),
           origin: 'plugin',
         })
       }
@@ -1213,8 +1216,12 @@ export function apply(ctx, config = {}) {
         // 该项目对应的 agent preset：项目级 MCP 就声明在这里，开会话时选中它才可见。
         presetId: presetIdFor(p.id),
         presetName: p.name + ' (MCP)',
-        presetReady: (projectPresets.get(presetIdFor(p.id)) || {}).failed === undefined
-          && projectPresets.has(presetIdFor(p.id)),
+        presetRequired: p.enabled !== false && p.servers.some((server) =>
+          server.excluded || server.enabled === false || !server.inherit),
+        presetReady: projectPresets.has(presetIdFor(p.id))
+          && !projectPresets.get(presetIdFor(p.id)).failed
+          && presetDiagnostics.has(presetIdFor(p.id))
+          && !presetDiagnostics.get(presetIdFor(p.id)).broken,
       })),
     }
   }
@@ -1419,8 +1426,9 @@ export function apply(ctx, config = {}) {
       const store = await loadStore()
       const project = store.projects.find((p) => path.resolve(p.root) === path.resolve(projectRoot))
       if (!project) throw new Error('未找到该项目')
-      if (!(project.servers || []).some((s) => s.name === name)) {
-        throw new Error('未找到名为 ' + name + ' 的项目 MCP')
+      const server = (project.servers || []).find((s) => s.name === name)
+      if (!server || server.inherit || server.excluded || server.enabled === false || project.enabled === false) {
+        throw new Error('该项目没有启用独立连接；共享连接请在用户配置中重试')
       }
       // preset 重注册：先注销该项目的 preset，再按最新配置重新注册。
       const presetId = presetIdFor(project.id)
@@ -1457,15 +1465,13 @@ export function apply(ctx, config = {}) {
     return { ok: true, hot: true, scope: 'global', via: 'patch-reload' }
   }
 
-  async function saveProjectServer(payload) {
-    const store = await loadStore()
-    const projectRoot = String(payload?.projectRoot || '')
-    if (!projectRoot) throw new Error('缺少项目路径')
-    const resolved = path.resolve(projectRoot)
+  function getProject(store, root, create = false) {
+    if (typeof root !== 'string' || !root.trim()) throw new Error('缺少项目路径')
+    const resolved = path.resolve(root)
     let project = store.projects.find((p) => path.resolve(p.root) === resolved)
-    if (!project) {
+    if (!project && create) {
       project = {
-        id: `${slugify(path.basename(resolved)) || 'project'}-${shortHash(resolved)}`,
+        id: (slugify(path.basename(resolved)) || 'project') + '-' + shortHash(resolved),
         name: path.basename(resolved) || resolved,
         root: resolved,
         enabled: true,
@@ -1473,31 +1479,55 @@ export function apply(ctx, config = {}) {
       }
       store.projects.push(project)
     }
+    return project
+  }
+
+  async function userServer(name) {
+    const { mcpRows } = await readGlobalRows()
+    const row = mcpRows.find((item) => serverNameOf(item) === name)
+    if (row) return { ...normalizeEntry(row.config), enabled: row.disabled !== true }
+    const managed = mcpManager()?.list().find((view) => view.configured && view.name === name)
+    return managed ? { enabled: managed.status?.state !== 'disabled', managed: true } : undefined
+  }
+
+  async function saveProjectServer(payload) {
+    const store = await loadStore()
+    const project = getProject(store, payload?.projectRoot, true)
     const entry = payload?.entry || {}
     const serverName = String(entry.name || '').trim()
     if (!SERVER_NAME_RE.test(serverName)) {
       throw new Error('MCP 名称只能包含字母、数字、下划线和连字符，长度 1-32')
     }
-    const original = payload?.originalName ? String(payload.originalName) : ''
-    const normalized = { name: serverName, ...normalizeEntry(entry) }
-    const index = project.servers.findIndex((s) => s.name === (original || serverName))
-    if (index >= 0) project.servers[index] = normalized
-    else project.servers.push(normalized)
+    const original = String(payload?.originalName || serverName)
+    if (!SERVER_NAME_RE.test(original)) throw new Error('原 MCP 名称无效')
+    const baseline = await userServer(original)
+    const { enabled, ...config } = normalizeEntry(entry)
+    if (original !== serverName && (await userServer(serverName)
+      || project.servers.some((s) => s.name === serverName && !s.excluded))) {
+      throw new Error('该项目中已有同名 MCP')
+    }
+    project.servers = project.servers.filter((s) => s.name !== serverName && s.name !== original)
+    if (original !== serverName && baseline) project.servers.push({ name: original, excluded: true })
+    // Saving only the enabled checkbox must not copy the user connection settings.
+    const { enabled: baselineEnabled, ...baselineConfig } = baseline || {}
+    const sameConfig = baseline && !baseline.managed && original === serverName
+      && isDeepStrictEqual(config, baselineConfig)
+    if (!sameConfig || (enabled && !baselineEnabled)) project.servers.push({ ...config, name: serverName, enabled })
+    else if (!enabled && baselineEnabled) project.servers.push({ name: serverName, inherit: true, enabled: false })
     await saveStore(store)
     await syncLive()
-    markWarming(presetIdFor(project.id))
     return { ok: true, restartRequired: false }
   }
 
   async function deleteProjectServer(payload) {
     const store = await loadStore()
-    const projectRoot = String(payload?.projectRoot || '')
-    const serverName = String(payload?.name || '')
-    const project = store.projects.find((p) => path.resolve(p.root) === path.resolve(projectRoot))
-    if (!project) throw new Error('未找到该项目')
-    const before = project.servers.length
-    project.servers = project.servers.filter((s) => s.name !== serverName)
-    if (project.servers.length === before) throw new Error(`未找到名为 ${serverName} 的项目 MCP`)
+    const name = String(payload?.name || '')
+    const baseline = await userServer(name)
+    const project = getProject(store, payload?.projectRoot, Boolean(baseline))
+    const previous = project?.servers.find((server) => server.name === name)
+    if (!baseline && !previous) throw new Error('未找到名为 ' + name + ' 的项目 MCP')
+    project.servers = project.servers.filter((server) => server.name !== name)
+    if (baseline) project.servers.push({ name, excluded: true })
     await saveStore(store)
     await syncLive()
     return { ok: true, restartRequired: false }
@@ -1505,18 +1535,25 @@ export function apply(ctx, config = {}) {
 
   async function toggleProjectServer(payload) {
     const store = await loadStore()
-    const projectRoot = String(payload?.projectRoot || '')
-    const serverName = String(payload?.name || '')
+    const name = String(payload?.name || '')
     const enabled = payload?.enabled !== false
-    const project = store.projects.find((p) => path.resolve(p.root) === path.resolve(projectRoot))
-    if (!project) throw new Error('未找到该项目')
-    const server = project.servers.find((s) => s.name === serverName)
-    if (!server) throw new Error(`未找到名为 ${serverName} 的项目 MCP`)
-    server.enabled = enabled
+    const baseline = await userServer(name)
+    const project = getProject(store, payload?.projectRoot, Boolean(baseline))
+    const previous = project?.servers.find((server) => server.name === name)
+    if (!baseline && (!previous || previous.excluded)) throw new Error('未找到名为 ' + name + ' 的项目 MCP')
+    if (previous && !previous.inherit && !previous.excluded) {
+      previous.enabled = enabled
+    } else {
+      const next = project.servers.filter((server) => server.name !== name)
+      if (!enabled) next.push({ name, inherit: true, enabled: false })
+      else if (!baseline.enabled) {
+        if (baseline.managed) throw new Error('该继承项的连接由 DSH 管理，不能在项目中单独启动')
+        next.push({ ...baseline, name, enabled: true })
+      }
+      project.servers = next
+    }
     await saveStore(store)
     await syncLive()
-    if (server.enabled !== false) markWarming(presetIdFor(project.id))
-    else warmSince.delete(presetIdFor(project.id))
     return { ok: true, restartRequired: false }
   }
 
@@ -1551,17 +1588,35 @@ export function apply(ctx, config = {}) {
 
   /* -- routing ------------------------------------------------------------ */
 
+  // All project writes share one JSON document, even when the projects differ.
+  let pendingProjectChange = Promise.resolve()
+  function queueProjectChange(change) {
+    const result = pendingProjectChange.then(change)
+    pendingProjectChange = result.catch(() => {})
+    return result
+  }
+  function projectRoute(change) {
+    return async (req, res) => {
+      const payload = await readBody(req)
+      sendJson(res, 200, await queueProjectChange(() => change(payload)))
+    }
+  }
+
   const routes = [
     ['GET', '/state', async (req, res, url) => sendJson(res, 200, await buildState(url.searchParams))],
     ['POST', '/mcp/save', async (req, res) => sendJson(res, 200, await saveGlobalServer(await readBody(req)))],
     ['POST', '/mcp/delete', async (req, res) => sendJson(res, 200, await deleteGlobalServer(await readBody(req)))],
     ['POST', '/mcp/toggle', async (req, res) => sendJson(res, 200, await toggleGlobalServer(await readBody(req)))],
     ['POST', '/mcp/restart', async (req, res) => sendJson(res, 200, await restartServer(await readBody(req)))],
-    ['POST', '/mcp/reconnect', async (req, res) => sendJson(res, 200, await reconnectServer(await readBody(req)))],
-    ['POST', '/project/save', async (req, res) => sendJson(res, 200, await saveProjectServer(await readBody(req)))],
-    ['POST', '/project/delete', async (req, res) => sendJson(res, 200, await deleteProjectServer(await readBody(req)))],
-    ['POST', '/project/toggle', async (req, res) => sendJson(res, 200, await toggleProjectServer(await readBody(req)))],
-    ['POST', '/project/register', async (req, res) => sendJson(res, 200, await registerProject(await readBody(req)))],
+    ['POST', '/mcp/reconnect', async (req, res) => {
+      const payload = await readBody(req)
+      const reconnect = () => reconnectServer(payload)
+      sendJson(res, 200, await (payload?.scope === 'project' ? queueProjectChange(reconnect) : reconnect()))
+    }],
+    ['POST', '/project/save', projectRoute(saveProjectServer)],
+    ['POST', '/project/delete', projectRoute(deleteProjectServer)],
+    ['POST', '/project/toggle', projectRoute(toggleProjectServer)],
+    ['POST', '/project/register', projectRoute(registerProject)],
     ['GET', '/skills/detail', async (req, res, url) => {
       const file = assertManageable(String(url.searchParams.get('path') || ''), url.searchParams.get('cwd') || undefined)
       const layout = skillLayout(file)
@@ -1619,8 +1674,9 @@ export function apply(ctx, config = {}) {
     kind: 'prefix',
     path: API_PREFIX,
     handler: async (req, res) => {
-      if (!originAllowed(req.headers.origin)) {
-        sendJson(res, 403, { ok: false, error: 'origin 不被允许' })
+      const rejection = ctx.connection.requestRejection(req)
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'DSH authentication required' : 'DSH request origin or host is not trusted' })
         return
       }
       const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -1643,10 +1699,10 @@ export function apply(ctx, config = {}) {
   rememberRoute(API_PREFIX, disposeRoute)
 
   // Keep project-scoped servers live from the moment the plugin loads.
-  void (async () => {
+  void queueProjectChange(async () => {
     await reclaimPresets()
     await syncLive()
-  })().catch((error) => log('initial sync failed', String(error?.message || error)))
+  }).catch((error) => log('initial sync failed', String(error?.message || error)))
 
   // `ctx.effect` ties every resource above to this entry's fiber, so disabling,
   // reloading or reloading-with-changes always releases the route and the

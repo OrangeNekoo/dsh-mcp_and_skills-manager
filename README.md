@@ -11,34 +11,26 @@ DSH（DeepSeek Harness）的可视化管理插件，在**设置 → MCP 与技�
 - 右键菜单：重命名、复制、删除。
 
 ### MCP 面板
-- 列出全局与各项目的 MCP 服务器，显示连接状态（已连接 / 连接中 / 连接失败 / 已停用）。
-- 连接失败的卡片带**重试**按钮。
-- 项目专属条目带「项目」标记，并显示所属项目名。
-- 点击新建或已有条目进入配置页：传输方式、命令 / URL、环境变量、请求头、超时、启用开关。
-- 支持在全局 ↔ 项目、项目 ↔ 项目之间迁移条目。
+- 「用户配置」列出用户级 MCP。选中项目后，列表显示该项目的独有条目及从用户配置继承的条目，不再重复列出可编辑的用户级卡片。
+- 项目内停用继承条目，只影响该项目；重新启用可恢复继承。项目内删除继承条目会将它从本项目排除，不会删除用户配置，也不影响其他项目。
+- 独有条目带「项目」标记，继承条目带「继承」标记。卡片显示已连接、连接中、连接失败或已停用；可独立重连的失败条目提供重试按钮。
+- 点击新建或已有条目可配置传输方式、命令或 URL、环境变量、请求头、超时和启用状态。继承条目始终在当前项目内编辑。
 
 ## 架构
 
 ### 全局 MCP
 直接读写 home 级 `~/.dsh/cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 行，保留注释与 `!!js` 表达式。
 
-### 项目级 MCP（真隔离）
-DSH 的 MCP 有两层：全局 `mcpManager` 和 **agent preset 作用域**。本插件为每个配置了 MCP 的项目动态注册一个 agent preset：
+### 项目继承与会话隔离
 
-```
-id:   mcp-project:<projectId>
-name: <项目名> (MCP)
-plugins: [...标准预设的全部行, ...该项目的 mcp-client 行]
-```
+没有独有条目或覆盖的项目直接使用 DSH 继承的用户工具，不会重复启动 MCP 连接。本插件只在项目保存了独有条目、停用覆盖或排除记录时，为它动态注册 `<项目名> (MCP)` Agent 预设。独有连接挂在该预设内；停用或排除继承项则通过 DSH 的作用域工具限制实现。
 
-因为 preset 注册表按作用域隔离，项目 A 的 MCP 只对绑定 A 的 preset 的会话可见，**不会**出现在其他项目或全局列表中。改动项目 MCP 时只重注册该项目的 preset，全局配置零改动。
-
-在界面顶部选中某个项目时，MCP 面板会提示该项目对应哪个 preset —— 开启会话时选中它，该项目的 MCP 才会加载。
+在**设置 → MCP 与技能**保存后，项目列表立即反映配置。要让会话使用项目设置，请选择页面提示的 Agent 预设。已打开的会话可能仍使用旧版本；请重新选择预设，或用新预设开启新会话。
 
 ### 与 DSH 的集成点
 - 只使用 `ctx.get()` 惰性取服务（`agentPresets`、`tools`、`skills`），不硬依赖包解析。
 - preset 句柄通过 `Symbol.for('dsh-mcp-skills-manager.presets')` 跨实例共享，配合 `forceDropPreset()` 兜底，避免热重载留下孤儿定义。
-- HTTP 路由挂在 `ctx.webServer` 的 `/api/dsh-mcp-skills` 前缀下，相对路径调用在桌面端（`dsh-app://` 协议反向代理）与 Web 端都能命中。
+- Host 通过 `ctx.webServer` 提供 `/api/dsh-mcp-skills`，并通过 `ctx.connection.requestRejection()` 复用 DSH 的来源校验与会话鉴权。客户端使用同源相对路径，适用于桌面的 `dsh-app://` 协议代理和自部署 Web。
 - 界面使用 DSH 主题 token 与原生分段控件规格，跟随明暗主题。
 
 ## 目录结构
@@ -61,7 +53,7 @@ packages/dsh-mcp-skills-manager/
 bash tools/verify-all.sh
 ```
 
-依次执行：三个文件的语法检查、i18n 词条对齐、主题 token 存在性、Host 路由冒烟（35 项断言）、客户端组件深度渲染（真实执行组件树，能抓到未声明变量这类运行期错误）、作用域分发行为测试（检查实际发出的 payload）。
+验证脚本检查 JavaScript 语法、双语词条、主题 token、Host 路由、客户端组件渲染、作用域分发和项目继承。Host 测试使用临时配置，不会修改实际的用户 MCP。Windows 桌面安装还可用 `ELECTRON_RUN_AS_NODE=1` 调用 DSH 的 Electron 可执行文件，传入 `tools/native-scope-test.cjs` 和安装的 `resources` 目录，验证实际 DSH 加载器、Agent 预设注册表和工具注册表中的项目会话隔离。
 
 改完源码需重载插件：
 
@@ -73,5 +65,5 @@ plugin_manager set_plugin target='include:mcp-skills-manager' enabled=true
 ## 已知限制
 
 - 项目级 MCP 的工具握手状态在 preset 作用域内，插件只能观察到 preset 是否注册成功，无法读取具体的工具清单。
-- 全局 MCP 的改动需要重启 DSH 才能对所有会话生效；项目级改动立即生效。
+- 全局配置的变更是否热更新取决于 DSH 的运行状态；如未生效，请重启 DSH。项目列表保存后更新，已打开的会话可能需要重新选择预设或另开会话。
 - `tools/check-tokens3.mjs` 需要 `.ref/src/fe-index.css`（从 DSH 前端产物解包得到）才能比对主题 token，缺失时自动跳过。

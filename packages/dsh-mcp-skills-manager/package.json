@@ -8,6 +8,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./scope-guard": "./lib/scope-guard.js",
     "./package.json": "./package.json",
     "./icon": "./assets/icon.svg",
     "./locale/*.json": "./locale/*.json"

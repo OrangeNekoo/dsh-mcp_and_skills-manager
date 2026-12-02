@@ -70,7 +70,7 @@ window.__ModuleLoader__.load({
         'field.timeout.startup': '启动超时（毫秒）',
         'field.timeout.tool': '调用超时（毫秒）',
         'field.timeout.inherit': '留空则使用默认值',
-        'hint.projectSaved': '项目级 MCP 由本插件托管，保存后立即生效，无需重启。',
+        'hint.projectSaved': '更改只保存到本项目；会话需使用对应项目的预设。',
         'mcp.connected': '已连接',
         'mcp.connecting': '连接中',
         'mcp.reconnecting': '重连中',
@@ -81,14 +81,19 @@ window.__ModuleLoader__.load({
         'mcp.unmanaged': '未加载',
         'mcp.inactive': '未激活',
         'tag.project': '项目',
-        'hint.isolation': '项目级 MCP 只在该项目的 agent preset 中生效，不影响其他项目或全局。',
+        'hint.isolation': '项目默认继承用户配置；项目中的更改不会影响用户配置或其他项目。',
         'group.own': '本项目',
+        'group.inherited': '从用户配置继承',
+        'tag.inherited': '继承',
+        'hint.inherited': '这里的停用和移除只影响当前项目。共享连接请在用户配置中重试。',
+        'action.exclude': '从项目移除',
+        'hint.presetUnavailable': '项目预设未就绪，请检查 DSH 日志。',
         'group.shared': '全局（所有项目共用）',
         'hint.globalScope': '这是全局条目，改它会影响所有项目。',
         'hint.projectScope': '这是本项目的条目，只影响当前项目。',
         'tag.globalShort': '全局',
-        'hint.presetPick': '开启会话时选择 preset「{name}」，该项目的 MCP 才会加载。',
-        'hint.presetIdle': '该项目还没有 MCP，保存第一个后会自动创建 preset。',
+        'hint.presetPick': '开启会话时选择预设「{name}」，使本项目的覆盖和排除生效。已有会话需要重新选择预设。',
+        'hint.presetIdle': '该项目没有活动的覆盖或排除，使用常规预设即可继承用户 MCP。',
         'tag.global': '全局',
         'hint.scopeSwitch': '保存时会迁移到新的归属位置。',
         'hint.restart': '全局 MCP 的改动由 DSH 热重载自动生效，通常只要 1-2 秒。',
@@ -154,7 +159,7 @@ window.__ModuleLoader__.load({
         'field.timeout.startup': 'Startup timeout (ms)',
         'field.timeout.tool': 'Tool call timeout (ms)',
         'field.timeout.inherit': 'Leave empty for the default',
-        'hint.projectSaved': 'Project-scoped MCP servers are owned by this plugin and apply immediately.',
+        'hint.projectSaved': 'Changes are saved to this project only. Select its preset in the session.',
         'mcp.connected': 'Connected',
         'mcp.connecting': 'Connecting',
         'mcp.reconnecting': 'Reconnecting',
@@ -165,14 +170,19 @@ window.__ModuleLoader__.load({
         'mcp.unmanaged': 'Not loaded',
         'mcp.inactive': 'Inactive',
         'tag.project': 'Project',
-        'hint.isolation': 'Project MCP servers only load inside that project\u2019s agent preset; other projects and the global list stay untouched.',
+        'hint.isolation': 'Projects inherit user settings by default. Project changes do not affect user settings or other projects.',
         'group.own': 'This project',
+        'group.inherited': 'Inherited from user settings',
+        'tag.inherited': 'Inherited',
+        'hint.inherited': 'Disabling or removing an entry here only affects this project. Retry shared connections in user settings.',
+        'action.exclude': 'Remove from project',
+        'hint.presetUnavailable': 'The project preset is not ready. Check the DSH logs.',
         'group.shared': 'Global (shared by every project)',
         'hint.globalScope': 'Global entry \u2014 changes here affect every project.',
         'hint.projectScope': 'Project entry \u2014 changes here only affect the current project.',
         'tag.globalShort': 'Global',
-        'hint.presetPick': 'Pick the preset \u201c{name}\u201d when starting a session to load this project\u2019s MCP servers.',
-        'hint.presetIdle': 'This project has no MCP servers yet; saving one creates its preset automatically.',
+        'hint.presetPick': 'Select “{name}” for new sessions to apply project overrides and exclusions. Reselect it for existing sessions.',
+        'hint.presetIdle': 'No active overrides or exclusions. Use your usual preset to inherit user MCP servers.',
         'tag.global': 'Global',
         'hint.scopeSwitch': 'Saving will move this entry to the new owner.',
         'hint.restart': 'Global MCP changes hot-reload in DSH, usually within a second or two.',
@@ -870,7 +880,7 @@ window.__ModuleLoader__.load({
         ? [server.command, ...(server.args || [])].filter(Boolean).join(' ')
         : server.url
       const status = server.status || {}
-      const failed = status.state === 'failed'
+      const failed = status.state === 'failed' && !server.inherited
       const enter = (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -889,7 +899,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'msm-tile-name' },
           server.name,
           server.scope === 'project'
-            ? h('span', { className: 'msm-tag', 'data-kind': 'project' }, t('tag.project'))
+            ? h('span', { className: 'msm-tag', 'data-kind': 'project' }, t(server.inherited ? 'tag.inherited' : 'tag.project'))
             : h('span', { className: 'msm-tag', 'data-kind': 'global' }, t('tag.globalShort'))),
         h(StatusBadge, { state: status.state, error: status.error, rawState: status.rawState, t })),
       h('div', { className: 'msm-tile-target', title: target }, target || '\u2014'),
@@ -916,6 +926,8 @@ window.__ModuleLoader__.load({
     function McpEditor(props) {
       const { draft, setDraft, state, t, onSave, onDelete, onRestart, onBack, busy, defaultProjectRoot } = props
       const isNew = draft.isNew === true
+      const inherited = draft.inherited === true
+      const readOnly = draft.editable === false
       const projectMode = draft.scope === 'project'
       const currentRoot = draft.projectRoot || defaultProjectRoot || (state.projects && state.projects[0] && state.projects[0].root) || state.cwd || ''
       const [projectRoot, setProjectRoot] = useState(currentRoot)
@@ -930,6 +942,7 @@ window.__ModuleLoader__.load({
           className: 'msm-input',
           value: draft.name || '',
           placeholder: 'my-server',
+          readOnly: inherited,
           onChange: (event) => update({ name: event.target.value }),
         }))
 
@@ -940,7 +953,10 @@ window.__ModuleLoader__.load({
           || (nextScope === 'project'
             && Boolean(draft.projectRootOriginal)
             && draft.projectRootOriginal !== projectRoot))
-      const scopeField = h(Field, { label: t('field.scope') },
+      const scopeField = inherited
+        ? h(Field, { label: t('field.scope') }, draft.projectName || projectRoot,
+          h('div', { className: 'msm-note' }, t('hint.inherited')))
+        : h(Field, { label: t('field.scope') },
         h('div', { className: 'msm-stack' },
           h(Segmented, {
             id: 'msm-draft-scope',
@@ -1067,6 +1083,8 @@ window.__ModuleLoader__.load({
         }
         if (draft.startupTimeoutMs !== undefined) entry.startupTimeoutMs = draft.startupTimeoutMs
         if (draft.toolCallTimeoutMs !== undefined) entry.toolCallTimeoutMs = draft.toolCallTimeoutMs
+        if (draft.closeTimeoutMs !== undefined) entry.closeTimeoutMs = draft.closeTimeoutMs
+        if (draft.expandTemplates !== undefined) entry.expandTemplates = draft.expandTemplates
         return entry
       }
 
@@ -1079,20 +1097,23 @@ window.__ModuleLoader__.load({
           scope: projectMode ? 'project' : 'global',
           scopeOriginal: isNew ? undefined : draft.scopeOriginal,
           projectRootOriginal: isNew ? undefined : draft.projectRootOriginal,
+          toggleOnly: readOnly,
           entry: collectEntry(),
         }),
       }, t('action.save'))
 
-      const restartButton = isNew ? null : h(Button, {
+      const restartButton = isNew || inherited ? null : h(Button, {
         disabled: busy,
-        onClick: () => onRestart(draft.name),
+        onClick: () => onRestart({ name: draft.originalName || draft.name,
+          scope: draft.scopeOriginal || draft.scope, projectRoot: draft.projectRootOriginal || target }),
       }, t('action.restart'))
 
       const deleteButton = isNew ? null : h(Button, {
         variant: 'danger',
         disabled: busy,
-        onClick: () => onDelete({ originalName: draft.originalName, projectRoot: target, name: draft.name }),
-      }, t('action.delete'))
+        onClick: () => onDelete({ originalName: draft.originalName,
+          projectRoot: draft.projectRootOriginal, name: draft.originalName || draft.name }),
+      }, t(inherited ? 'action.exclude' : 'action.delete'))
 
       const cancelButton = h(Button, { onClick: onBack }, t('action.cancel'))
 
@@ -1118,13 +1139,14 @@ window.__ModuleLoader__.load({
           h(Button, { size: 'sm', onClick: onBack }, '← ' + t('action.back')),
           h('span', { className: 'msm-note' }, crumbTitle),
           statusBadge),
+        props.error ? h('div', { className: 'msm-banner', 'data-kind': 'error' }, props.error) : null,
         nameField,
         scopeField,
-        transportField,
-        transport === 'stdio' ? stdioFields : httpFields,
+        readOnly ? null : transportField,
+        readOnly ? null : transport === 'stdio' ? stdioFields : httpFields,
         enabledField,
-        advancedToggle,
-        advancedFields,
+        readOnly ? null : advancedToggle,
+        readOnly ? null : advancedFields,
         h('div', { className: 'msm-actions' }, saveButton, restartButton, deleteButton, cancelButton),
         scopeNote)
     }
@@ -1141,25 +1163,22 @@ window.__ModuleLoader__.load({
 
       const servers = state.mcp || []
 
-      // 当前选中的项目。项目级 MCP 是每个项目各自一份的，
-      // 列表必须只显示本项目的那些，否则切到项目 B 时会看到项目 A 里
-      // 同名条目的停用状态，误以为 B 也被停用了。
       const activeProject = projectRoot
         ? (state.projects || []).find((p) => p.root === projectRoot)
         : null
-
       const filtered = useMemo(() => {
         const q = query.trim().toLowerCase()
         return servers.filter((server) => {
-          if (filter === 'project' && server.scope !== 'project') return false
-          if (filter === 'global' && server.scope !== 'global') return false
-          // 选中了某个项目时，其他项目的私有条目一律不显示。
-          if (activeProject && server.scope === 'project' && server.projectRoot !== activeProject.root) return false
+          if (projectRoot) {
+            if (server.scope !== 'project' || server.projectRoot !== projectRoot) return false
+            if (filter === 'inherited' && !server.inherited) return false
+            if (filter === 'own' && server.inherited) return false
+          } else if (server.scope !== 'global') return false
           if (!q) return true
-          return `${server.name} ${server.url} ${server.command} ${server.projectName || ''}`
-            .toLowerCase().includes(q)
+          return [server.name, server.url, server.command, server.projectName].filter(Boolean)
+            .join(' ').toLowerCase().includes(q)
         })
-      }, [servers, query, filter, activeProject])
+      }, [servers, query, filter, projectRoot])
 
       // DSH 的配置热重载是异步的：写入 patch 后要等 HMR 重建插件行，
       // MCP 真正连上还会再晚一点。这里在后台做一段阶梯刷新，让卡片自己追上
@@ -1186,6 +1205,7 @@ window.__ModuleLoader__.load({
           await reload()
           if (success) setNotice(success(result))
           settle()
+          return true
         } catch (err) {
           setError(String(err && err.message ? err.message : err))
           await reload().catch(() => {})
@@ -1200,6 +1220,7 @@ window.__ModuleLoader__.load({
       // 把列表又刷回上一个项目的状态。
       useEffect(() => {
         setDraft(null)
+        setFilter('all')
         setError('')
         setNotice('')
         for (const timer of stepsRef.current) clearTimeout(timer)
@@ -1255,6 +1276,13 @@ window.__ModuleLoader__.load({
         projectRoot: server.projectRoot,
         projectRootOriginal: server.projectRoot,
         projectId: server.projectId,
+        projectName: server.projectName,
+        inherited: server.inherited,
+        editable: server.editable,
+        startupTimeoutMs: server.startupTimeoutMs,
+        toolCallTimeoutMs: server.toolCallTimeoutMs,
+        closeTimeoutMs: server.closeTimeoutMs,
+        expandTemplates: server.expandTemplates,
         originalName: server.name,
         name: server.name,
         transport: server.transport,
@@ -1274,11 +1302,19 @@ window.__ModuleLoader__.load({
           setDraft,
           state,
           t,
+          error,
           busy,
           defaultProjectRoot: projectRoot,
           onBack: () => setDraft(null),
           onSave: (payload) => run(async () => {
             const scope = payload.scope || (payload.projectRoot ? 'project' : 'global')
+            if (draft.inherited && (scope !== 'project' || payload.projectRoot !== draft.projectRootOriginal)) {
+              throw new Error(t('hint.inherited'))
+            }
+            if (payload.toggleOnly) return api('/project/toggle', {
+              method: 'POST', body: JSON.stringify({ projectRoot: payload.projectRoot,
+                name: payload.originalName, enabled: payload.entry.enabled }),
+            })
             const legacyName = payload.originalName || payload.name
             // 归属迁移（全局 ↔ 项目、项目 A → 项目 B）：先清掉旧位置再写入新位置，
             // 否则两个作用域里会各留一份同名条目。
@@ -1306,41 +1342,31 @@ window.__ModuleLoader__.load({
               : api('/mcp/save', { method: 'POST', body: JSON.stringify(payload) })
           },
           (result) => (result.restartRequired ? t('hint.restart') : null),
-          ).then(() => setDraft(null)),
+          ).then((ok) => { if (ok) setDraft(null) }),
           onDelete: (payload) => run(
             () => (payload.projectRoot
               ? api('/project/delete', { method: 'POST', body: JSON.stringify(payload) })
               : api('/mcp/delete', { method: 'POST', body: JSON.stringify({ name: payload.originalName || payload.name }) })),
-          ).then(() => setDraft(null)),
-          onRestart: (name) => run(() => api('/mcp/restart', {
+          ).then((ok) => { if (ok) setDraft(null) }),
+          onRestart: (target) => run(() => api('/mcp/reconnect', {
             method: 'POST',
-            body: JSON.stringify({ name }),
+            body: JSON.stringify(target),
           })),
         })
       }
 
-      // 拆成两组：本项目 / 全局。选中项目时两组都要出现并各自标注，
-      // 这样用户一眼能看出自己操作的是哪一层。
-      const groups = useMemo(() => {
-        const own = []
-        const shared = []
-        for (const server of filtered) {
-          if (server.scope === 'project') own.push(server)
-          else shared.push(server)
-        }
-        return [
-          { key: 'own', title: t('group.own'), hint: t('hint.projectScope'), items: own },
-          { key: 'shared', title: t('group.shared'), hint: t('hint.globalScope'), items: shared },
-        ]
-      }, [filtered, t])
+      const groups = projectRoot ? [
+        { key: 'own', title: t('group.own'), hint: t('hint.projectScope'), items: filtered.filter((server) => !server.inherited) },
+        { key: 'inherited', title: t('group.inherited'), hint: t('hint.inherited'), items: filtered.filter((server) => server.inherited) },
+      ] : [{ key: 'shared', title: t('group.shared'), hint: t('hint.globalScope'), items: filtered }]
 
       const isolationNote = activeProject
         ? h('div', { className: 'msm-banner', 'data-kind': 'info' },
           h('div', null, t('hint.isolation')),
           h('div', { className: 'msm-banner-sub' },
-            activeProject.hasServers
+            activeProject.presetReady
               ? t('hint.presetPick', { name: activeProject.presetName || activeProject.name })
-              : t('hint.presetIdle')))
+              : t(activeProject.presetRequired ? 'hint.presetUnavailable' : 'hint.presetIdle')))
         : null
       return h(React.Fragment, null,
         error ? h('div', { className: 'msm-banner', 'data-kind': 'error' }, error) : null,
@@ -1353,13 +1379,14 @@ window.__ModuleLoader__.load({
               placeholder: t('search.mcp'),
               onChange: (event) => setQuery(event.target.value),
             })),
-          h(Segmented, {
+          projectRoot ? h(Segmented, {
             id: 'msm-mcp-scope',
-            label: t('search.skills'),
+            label: t('field.scope'),
             value: filter,
             onChange: setFilter,
-            options: ['all', 'project', 'global'].map((key) => ({ value: key, label: t(`scope.${key}`) })),
-          }),
+            options: [{ value: 'all', label: t('scope.all') },
+              { value: 'own', label: t('tag.project') }, { value: 'inherited', label: t('tag.inherited') }],
+          }) : null,
           h(Button, { variant: 'primary', onClick: openNew }, `+ ${t('action.create')}`)),
         isolationNote,
         h(McpList, {

@@ -26,6 +26,7 @@ step "host route smoke" node tools/smoke.mjs
 step "client deep render" node tools/deep-render.mjs
 step "scope dispatch" node tools/scope-test.mjs
 step "cross project isolation" node tools/crossproject-test.mjs
+step "project inheritance and tool restriction" node tools/inheritance-test.mjs
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then
