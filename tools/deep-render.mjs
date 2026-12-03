@@ -182,6 +182,27 @@ caseRun('McpPane without project hides banner', () => {
   return tree
 })
 
+for (const [status, badge, toolCount] of [
+  [{ state: 'connected', tools: 2 }, 'mcp.connected', '2 tools'],
+  [{ state: 'connected', tools: 0 }, 'mcp.connected', '0 tools'],
+  [{ state: 'unknown' }, 'mcp.unknown', null],
+]) {
+  caseRun(`McpTile shows ${toolCount ?? badge}`, () => {
+    const tree = INT.McpTile({ server: { ...fakeState.mcp[3], status }, t: (key) => key === 'hint.tools' ? '{n} tools' : key })
+    const text = (node) => {
+      if (typeof node === 'string') return node
+      if (Array.isArray(node)) return node.map(text).join('')
+      if (!node?.props) return ''
+      if (typeof node.type === 'function') return text(node.type(node.props))
+      return text(node.props.children)
+    }
+    const rendered = text(tree)
+    if (!rendered.includes(badge)) throw new Error(`expected ${badge}: ${rendered}`)
+    if (toolCount ? !rendered.includes(toolCount) : rendered.includes(' tools')) throw new Error(`unexpected tool count: ${rendered}`)
+    return tree
+  })
+}
+
 caseRun('McpEditor global/new', () => INT.McpEditor({
   draft: { isNew: true, scope: 'global', name: '', transport: 'stdio', command: '', args: [], env: {}, enabled: true },
   setDraft() {}, state: fakeState, t, busy: false, onSave() {}, onDelete() {}, onRestart() {}, onBack() {},

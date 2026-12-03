@@ -886,6 +886,21 @@ export function apply(ctx, config = {}) {
     return Boolean(value)
   }
 
+  function projectConnectionConfig(name, source) {
+    const entry = normalizeEntry(source)
+    const config = { serverName: name, transport: entry.transport }
+    if (entry.transport === 'stdio') {
+      config.command = entry.command
+      if (entry.args.length > 0) config.args = entry.args
+      if (Object.keys(entry.env).length > 0) config.env = entry.env
+      if (entry.cwd) config.cwd = entry.cwd
+    } else {
+      config.url = entry.url
+      if (Object.keys(entry.headers).length > 0) config.headers = entry.headers
+    }
+    return config
+  }
+
   /** 项目 preset 的完整定义：标准能力 + 该项目的 MCP 行。 */
   async function buildProjectPreset(project, servers, masked) {
     const base = await basePresetPlugins()
@@ -894,23 +909,10 @@ export function apply(ctx, config = {}) {
       id: 'project-mcp-mask', name: PROJECT_MASK_PKG, config: { servers: masked },
     })
     for (const server of servers) {
-      const entry = normalizeEntry(server)
-      const config = { serverName: server.name }
-      if (entry.transport === 'stdio') {
-        config.transport = 'stdio'
-        config.command = entry.command
-        if (entry.args && entry.args.length > 0) config.args = entry.args
-        if (entry.env && Object.keys(entry.env).length > 0) config.env = entry.env
-        if (entry.cwd) config.cwd = entry.cwd
-      } else {
-        config.transport = 'streamable-http'
-        config.url = entry.url
-        if (entry.headers && Object.keys(entry.headers).length > 0) config.headers = entry.headers
-      }
       plugins.push({
         id: 'mcp-' + server.name,
         name: MCP_CLIENT_PKG,
-        config,
+        config: projectConnectionConfig(server.name, server),
       })
     }
     return {
@@ -965,35 +967,64 @@ export function apply(ctx, config = {}) {
     ]
   }
 
-  /**
-   * 项目级服务器的状态。
-   *
-   * 项目 MCP 现在挂在各自项目的 preset 里，不再进全局 mcp-manager，所以状态
-   * 只能从注册表的诊断里读：preset 注册失败或被标记 broken 时是「连接失败」，
-   * 注册成功即视为「已连接」。工具是否真的握手成功无法从这里观察到 ——
-   * 工具注册表在 preset 作用域内，外部拿不到引用。
-   */
-  let presetDiagnostics = new Map()
-
-  async function refreshPresetDiagnostics() {
+  async function readPresetDiagnostics() {
     const registry = presetRegistry()
     const next = new Map()
-    if (registry && typeof registry.list === 'function') {
-      try {
-        for (const preset of await registry.list()) {
-          if (preset && typeof preset.id === 'string' && preset.id.startsWith(PRESET_PREFIX)) {
-            next.set(preset.id, preset)
-          }
+    if (typeof registry?.list !== 'function') return null
+    try {
+      for (const preset of await registry.list()) {
+        if (preset && typeof preset.id === 'string' && preset.id.startsWith(PRESET_PREFIX)) {
+          next.set(preset.id, preset)
         }
-      } catch (error) {
-        log('preset list failed', String(error?.message || error))
       }
+      return next
+    } catch (error) {
+      log('preset list failed', String(error?.message || error))
+      return null
     }
-    presetDiagnostics = next
-    return next
   }
 
-  function presetStatusFor(projectId, serverName, serverEnabled, projectEnabled) {
+  /** Read live clients from this exact preset revision, not its inherited tool registry. */
+  async function readProjectConnections(presetId, servers) {
+    const statuses = new Map()
+    const registry = presetRegistry()
+    if (!servers.length || typeof registry?.acquireScope !== 'function') return statuses
+    let lease
+    try {
+      lease = await registry.acquireScope(presetId)
+      // The lease is public; the mounted Loader tree is currently the only way
+      // to reach the owning Fiber and its exact module (including after HMR).
+      const mount = rawOf(registry).generations?.get(lease.key)?.mount
+      if (mount?.presetId !== presetId) return statuses
+      for (const server of servers) {
+        const { name } = server
+        try {
+          const entry = mount.tree.resolve('mcp-' + name)
+          if (entry.options.name !== MCP_CLIENT_PKG || !entry.fiber) continue
+          // Saving can update the store before the previous preset is retired.
+          const mounted = entry.options.config
+          if (mounted?.serverName !== name || !isDeepStrictEqual(
+            projectConnectionConfig(name, mounted), projectConnectionConfig(name, server),
+          )) continue
+          const status = entry.moduleNamespace?.connectionStatusOf?.(entry.fiber)?.current()
+          if (status) statuses.set(name, status)
+        } catch (error) {
+          log('project MCP status unavailable', presetId, name, String(error?.message || error))
+        }
+      }
+    } catch (error) {
+      log('project preset scope unavailable', presetId, String(error?.message || error))
+    } finally {
+      try {
+        await lease?.[Symbol.asyncDispose]?.()
+      } catch (error) {
+        log('project preset scope release failed', presetId, String(error?.message || error))
+      }
+    }
+    return statuses
+  }
+
+  function presetStatusFor(projectId, serverEnabled, projectEnabled, preset, live) {
     if (projectEnabled === false) {
       return { state: 'disabled', configured: true, tools: 0, reason: 'project-disabled' }
     }
@@ -1015,7 +1046,9 @@ export function apply(ctx, config = {}) {
     if (record && record.failed) {
       return { state: 'failed', configured: true, tools: 0, rawState: 'preset-error', reason: record.failed }
     }
-    const preset = presetDiagnostics.get(presetId)
+    if (preset === null) {
+      return { state: 'unknown', configured: true, rawState: 'status-unavailable', preset: presetId }
+    }
     if (!preset) {
       if (warmingFor(presetId)) {
         return { state: 'warming', configured: true, tools: 0, rawState: 'provisioning' }
@@ -1032,7 +1065,17 @@ export function apply(ctx, config = {}) {
       return { state: 'failed', configured: true, tools: 0, rawState: 'preset-broken', reason: String(preset.broken) }
     }
     warmSince.delete(presetId)
-    return { state: 'connected', configured: true, tools: 0, rawState: 'preset', preset: presetId }
+    const rawState = live?.state ?? 'status-unavailable'
+    const common = { configured: true, rawState, preset: presetId }
+    if (rawState === 'connected') {
+      return { ...common, state: 'connected', tools: live.toolCount, connectedAt: live.connectedAt }
+    }
+    const error = live?.lastError || live?.reason || undefined
+    if (rawState === 'connecting' || rawState === 'reconnecting') return { ...common, state: 'warming', error }
+    if (rawState === 'failed' || rawState === 'closed' || rawState === 'waiting-credentials') {
+      return { ...common, state: 'failed', error }
+    }
+    return { ...common, state: 'unknown' }
   }
 
   function safeGet(key) {
@@ -1112,7 +1155,7 @@ export function apply(ctx, config = {}) {
     }
 
     /* mcp */
-    await refreshPresetDiagnostics()
+    const presetDiagnostics = await readPresetDiagnostics()
     const manager = mcpManager()
     let views = []
     try {
@@ -1173,7 +1216,13 @@ export function apply(ctx, config = {}) {
     const projectServers = []
     const userServers = new Map(globals.map((server) => [server.name, server]))
     for (const project of projects) {
+      const presetId = presetIdFor(project.id)
+      const preset = presetDiagnostics === null ? null : presetDiagnostics.get(presetId)
       const overrides = new Map((project.servers || []).map((server) => [server.name, server]))
+      const live = project.enabled !== false && preset && !preset.broken
+        ? await readProjectConnections(presetId, [...overrides.values()].filter((server) =>
+          !server.excluded && !server.inherit && server.enabled !== false))
+        : new Map()
       for (const name of new Set([...userServers.keys(), ...overrides.keys()])) {
         const baseline = userServers.get(name)
         const override = overrides.get(name)
@@ -1193,7 +1242,8 @@ export function apply(ctx, config = {}) {
           enabled,
           inherited,
           editable: !inherited || baseline.origin === 'patch',
-          status: inherited && enabled ? baseline.status : presetStatusFor(project.id, name, enabled, project.enabled !== false),
+          status: inherited && enabled ? baseline.status
+            : presetStatusFor(project.id, enabled, project.enabled !== false, preset, live.get(name)),
           origin: 'plugin',
         })
       }
@@ -1220,7 +1270,7 @@ export function apply(ctx, config = {}) {
           server.excluded || server.enabled === false || !server.inherit),
         presetReady: projectPresets.has(presetIdFor(p.id))
           && !projectPresets.get(presetIdFor(p.id)).failed
-          && presetDiagnostics.has(presetIdFor(p.id))
+          && Boolean(presetDiagnostics?.has(presetIdFor(p.id)))
           && !presetDiagnostics.get(presetIdFor(p.id)).broken,
       })),
     }

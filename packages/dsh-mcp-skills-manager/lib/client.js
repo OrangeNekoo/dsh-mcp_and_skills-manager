@@ -76,6 +76,7 @@ window.__ModuleLoader__.load({
         'mcp.reconnecting': '重连中',
         'mcp.failed': '连接失败',
         'mcp.disabled': '已停用',
+        'mcp.unknown': '状态未知',
         'mcp.closed': '已关闭',
         'mcp.credentials': '等待凭据',
         'mcp.unmanaged': '未加载',
@@ -165,6 +166,7 @@ window.__ModuleLoader__.load({
         'mcp.reconnecting': 'Reconnecting',
         'mcp.failed': 'Connection failed',
         'mcp.disabled': 'Disabled',
+        'mcp.unknown': 'Status unavailable',
         'mcp.closed': 'Closed',
         'mcp.credentials': 'Waiting for credentials',
         'mcp.unmanaged': 'Not loaded',
@@ -503,6 +505,7 @@ window.__ModuleLoader__.load({
         warming: 'mcp.connecting',
         failed: 'mcp.failed',
         disabled: 'mcp.disabled',
+        unknown: 'mcp.unknown',
       }
       const label = map[state] ? t(map[state]) : state
       const hint = props.error || (props.rawState ? props.rawState : '')

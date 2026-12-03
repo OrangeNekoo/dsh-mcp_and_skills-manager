@@ -44,6 +44,8 @@ Select a project in the MCP panel to see its **project-specific** servers alongs
 3. Delete an inherited entry from the project to exclude it there, without deleting the user configuration or affecting other projects.
 4. After saving project settings, select the `<project name> (MCP)` agent preset indicated on the page for the session. Existing sessions may need the preset reselected or a new session.
 
+Project MCP cards show the connection status and tool count reported by the server in that project's preset. If the status cannot be read, the card shows **Status unavailable** and omits the count.
+
 Projects without their own entries or overrides inherit user MCP servers directly, without starting duplicate connections. The project list updates after saving; when a user-level configuration change does not take effect, restart DSH.
 
 ## Usage and configuration locations
@@ -73,7 +75,6 @@ The checks cover syntax, locale parity, theme tokens, Host routes, client render
 
 ## Known limitations
 
-- Project MCP tool handshakes occur inside the preset scope. The plugin can observe preset registration, but not the individual tool list.
 - A session must use the corresponding project preset for project overrides to apply. An existing session may still use an older preset.
 - Whether user-level changes take effect without restarting depends on the DSH runtime state.
 
