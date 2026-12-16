@@ -155,5 +155,12 @@ check('迁移编辑 payload.scope = project', payloadMoved && payloadMoved.scope
 check('迁移编辑带 projectRoot', payloadMoved && payloadMoved.projectRoot === 'C:/demo', JSON.stringify(payloadMoved && payloadMoved.projectRoot))
 check('迁移编辑带 scopeOriginal = global', payloadMoved && payloadMoved.scopeOriginal === 'global', JSON.stringify(payloadMoved && payloadMoved.scopeOriginal))
 
+hookIndex = 0
+hookState = ['', 'all', { inherited: false }]
+calls.length = 0
+tree = INT.McpPane({ state: fakeState, t, reload: async () => {}, projectRoot: '' })
+await tree.props.onSave(payloadMoved)
+check('迁移只提交一次，不由客户端删除源条目', calls.length === 1 && String(calls[0].path).endsWith('/mcp/move'))
+
 if (failures) { console.error('\n' + failures + ' scope check(s) failed'); process.exit(1) }
 console.log('\nall scope checks passed')

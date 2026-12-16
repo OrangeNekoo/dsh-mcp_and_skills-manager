@@ -98,6 +98,7 @@ window.__ModuleLoader__.load({
         'tag.global': '全局',
         'hint.scopeSwitch': '保存时会迁移到新的归属位置。',
         'hint.restart': '全局 MCP 的改动由 DSH 热重载自动生效，通常只要 1-2 秒。',
+        'hint.disabledInstead': '该服务器继承自 DSH 基层配置，无法删除，已改为停用。',
         'hint.tools': '{n} 个工具',
         'hint.retrying': '正在重新连接，稍等几秒会自动刷新状态。',
         'error.generic': '操作失败',
@@ -188,6 +189,7 @@ window.__ModuleLoader__.load({
         'tag.global': 'Global',
         'hint.scopeSwitch': 'Saving will move this entry to the new owner.',
         'hint.restart': 'Global MCP changes hot-reload in DSH, usually within a second or two.',
+        'hint.disabledInstead': 'This server is inherited from the DSH base profile, so it was disabled instead of deleted.',
         'hint.tools': '{n} tools',
         'hint.retrying': 'Reconnecting; the status refreshes on its own in a few seconds.',
         'error.generic': 'The operation failed',
@@ -949,7 +951,7 @@ window.__ModuleLoader__.load({
           onChange: (event) => update({ name: event.target.value }),
         }))
 
-      // 条目可以停在全局，也可以只属于某个项目。改归属时由 onSave 先删旧位置再写新位置。
+      // 改归属由 Host 按来源和目标作用域执行迁移。
       const nextScope = projectMode ? 'project' : 'global'
       const moved = !isNew && Boolean(draft.scopeOriginal)
         && (draft.scopeOriginal !== nextScope
@@ -1088,6 +1090,13 @@ window.__ModuleLoader__.load({
         if (draft.toolCallTimeoutMs !== undefined) entry.toolCallTimeoutMs = draft.toolCallTimeoutMs
         if (draft.closeTimeoutMs !== undefined) entry.closeTimeoutMs = draft.closeTimeoutMs
         if (draft.expandTemplates !== undefined) entry.expandTemplates = draft.expandTemplates
+        // 界面暂不编辑的 0.3 新字段随草稿带走。
+        if (draft.toolLoading !== undefined) entry.toolLoading = draft.toolLoading
+        if (draft.reconnect !== undefined) entry.reconnect = draft.reconnect
+        if (draft.oauth !== undefined) entry.oauth = draft.oauth
+        if (draft.failOnStartupError !== undefined) entry.failOnStartupError = draft.failOnStartupError
+        if (draft.maxInstructionBytes !== undefined) entry.maxInstructionBytes = draft.maxInstructionBytes
+        if (draft.catalogDescriptionMaxLength !== undefined) entry.catalogDescriptionMaxLength = draft.catalogDescriptionMaxLength
         return entry
       }
 
@@ -1286,6 +1295,12 @@ window.__ModuleLoader__.load({
         toolCallTimeoutMs: server.toolCallTimeoutMs,
         closeTimeoutMs: server.closeTimeoutMs,
         expandTemplates: server.expandTemplates,
+        toolLoading: server.toolLoading,
+        reconnect: server.reconnect,
+        oauth: server.oauth,
+        failOnStartupError: server.failOnStartupError,
+        maxInstructionBytes: server.maxInstructionBytes,
+        catalogDescriptionMaxLength: server.catalogDescriptionMaxLength,
         originalName: server.name,
         name: server.name,
         transport: server.transport,
@@ -1318,26 +1333,13 @@ window.__ModuleLoader__.load({
               method: 'POST', body: JSON.stringify({ projectRoot: payload.projectRoot,
                 name: payload.originalName, enabled: payload.entry.enabled }),
             })
-            const legacyName = payload.originalName || payload.name
-            // 归属迁移（全局 ↔ 项目、项目 A → 项目 B）：先清掉旧位置再写入新位置，
-            // 否则两个作用域里会各留一份同名条目。
             if (payload.scopeOriginal) {
               const target = scope === 'project' ? String(payload.projectRoot || '') : ''
               const origin = payload.scopeOriginal === 'project'
                 ? String(payload.projectRootOriginal || '')
                 : ''
               if (payload.scopeOriginal !== scope || origin !== target) {
-                if (payload.scopeOriginal === 'project') {
-                  await api('/project/delete', {
-                    method: 'POST',
-                    body: JSON.stringify({ projectRoot: payload.projectRootOriginal, name: legacyName }),
-                  })
-                } else {
-                  await api('/mcp/delete', {
-                    method: 'POST',
-                    body: JSON.stringify({ name: legacyName }),
-                  })
-                }
+                return api('/mcp/move', { method: 'POST', body: JSON.stringify(payload) })
               }
             }
             return scope === 'project'
@@ -1350,6 +1352,7 @@ window.__ModuleLoader__.load({
             () => (payload.projectRoot
               ? api('/project/delete', { method: 'POST', body: JSON.stringify(payload) })
               : api('/mcp/delete', { method: 'POST', body: JSON.stringify({ name: payload.originalName || payload.name }) })),
+            (result) => (result && result.disabledInstead ? t('hint.disabledInstead') : null),
           ).then((ok) => { if (ok) setDraft(null) }),
           onRestart: (target) => run(() => api('/mcp/reconnect', {
             method: 'POST',

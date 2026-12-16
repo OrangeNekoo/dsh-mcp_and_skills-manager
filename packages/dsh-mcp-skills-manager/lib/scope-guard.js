@@ -11,7 +11,10 @@ export function apply(ctx, config) {
 
   function refresh() {
     if (!active) return
-    const deny = ctx.tools.definitions().map(({ name }) => name)
+    const definitions = typeof ctx.tools.getAll === 'function'
+      ? ctx.tools.getAll()
+      : typeof ctx.tools.definitions === 'function' ? ctx.tools.definitions() : []
+    const deny = definitions.map(({ name }) => name)
       .filter((name) => prefixes.some((prefix) => name.startsWith(prefix))).sort()
     const signature = JSON.stringify(deny)
     if (signature === current) return

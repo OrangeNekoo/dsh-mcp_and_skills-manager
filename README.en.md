@@ -35,6 +35,8 @@ In the MCP panel, select **User configuration** to manage user-level servers. Cr
 
 Cards show connection status; failed connections that support independent reconnection can be retried. Server names use letters, digits, underscores, or hyphens and must be 1–32 characters long.
 
+In DSH 0.3, user-level MCP servers are stored through the `mcp-manager` Settings namespace. The plugin preserves and writes back DSH connection fields not shown in the editor (for example `reconnect`, `oauth`, `toolLoading`, and `expandTemplates`) so editing does not lose existing configuration. Deleting a server inherited from the base configuration disables it instead of trying to remove the base-layer definition.
+
 ## Manage projects independently
 
 Select a project in the MCP panel to see its **project-specific** servers alongside servers **inherited** from the user configuration:
@@ -44,7 +46,7 @@ Select a project in the MCP panel to see its **project-specific** servers alongs
 3. Delete an inherited entry from the project to exclude it there, without deleting the user configuration or affecting other projects.
 4. After saving project settings, select the `<project name> (MCP)` agent preset indicated on the page for the session. Existing sessions may need the preset reselected or a new session.
 
-Project MCP cards show the connection status and tool count reported by the server in that project's preset. If the status cannot be read, the card shows **Status unavailable** and omits the count.
+Project MCP cards derive connection status and tool count from tools visible in that project preset's scope. If the status cannot be read, the card shows **Status unavailable** and omits the count.
 
 Projects without their own entries or overrides inherit user MCP servers directly, without starting duplicate connections. The project list updates after saving; when a user-level configuration change does not take effect, restart DSH.
 
@@ -54,12 +56,13 @@ Once the plugin is loaded, open **Settings → MCP & Skills**. The plugin packag
 
 | Data | Location |
 | --- | --- |
-| User-level MCP | `~/.dsh/cordis.patch.yml` |
+| User-level MCP (0.3) | DSH `mcp-manager` Settings namespace (the user layer is usually written by DSH to `~/.dsh/cordis.patch.yml`) |
+| Legacy row-based MCP (compatibility) | `@deepseek-ai/dsh-mcp-client` rows in `~/.dsh/cordis.patch.yml` |
 | Project MCP overrides | `~/.dsh/mcp-skills-manager/projects.json` |
 | Common global skill directories | `~/.dsh/skills`, `~/.agents/skills` |
 | Project skill directories | `<project>/.dsh/skills`, `<project>/.agents/skills` |
 
-These are default locations; actual paths depend on DSH configuration and environment. User-level MCP configuration is edited at the line level to preserve other settings, comments, and `!!js` expressions.
+These are default locations; actual paths depend on DSH configuration and environment. New user-level MCP entries are written through `settings.mutate('mcp-manager', ...)`, leaving validation, layering, and persistence to DSH. Legacy home-patch rows are still edited at the line level to preserve other settings, comments, and `!!js` expressions. Project presets are generated from the bundled DSH 0.3 standard-preset snapshot and retain nested `!!js` expressions such as skill directories.
 
 ## Development and verification
 
@@ -71,12 +74,14 @@ Run the repository checks:
 bash tools/verify-all.sh
 ```
 
-The checks cover syntax, locale parity, theme tokens, Host routes, client rendering, scoped dispatch, and project inheritance. The theme-token comparison requires `.ref/src/fe-index.css` and is skipped if that file is absent. Host tests use temporary configuration and do not modify the user's MCP configuration.
+The checks cover syntax, locale parity, theme tokens, Host routes, client rendering, scoped dispatch, project inheritance, and DSH 0.3 rc.2 compatibility (`tools/upgrade-rc2-test.mjs`). The theme-token comparison requires `.ref/src/fe-index.css` and is skipped if that file is absent. Host tests use temporary configuration and do not modify the user's MCP configuration.
 
 ## Known limitations
 
 - A session must use the corresponding project preset for project overrides to apply. An existing session may still use an older preset.
 - Whether user-level changes take effect without restarting depends on the DSH runtime state.
+- DSH 0.3's `mcp-client` no longer exposes a public per-preset connection-status API, so project MCP cards use the count of visible `mcp__<name>__*` tools in that scope as the connectivity signal. Servers that register no tools may show **Status unavailable**.
+- DSH 0.3 MCP fields not shown in the editor are preserved as-is; changing them still requires DSH's own settings or direct configuration editing.
 
 ## License
 

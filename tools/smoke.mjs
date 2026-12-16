@@ -253,6 +253,12 @@ const store2 = JSON.parse(readFileSync(path.join(dshHome, 'mcp-skills-manager', 
 check('project toggle persisted', store2.projects[0].servers[0].enabled === false, store2)
 
 /* ---- skills ---- */
+const flatSkill = path.join(agentsHome, 'skills', 'windows.md')
+writeFileSync(flatSkill, '---\r\nname: windows\r\n---\r\nfirst\r\nsecond\r\n')
+const detail = await call('GET', '/api/dsh-mcp-skills/skills/detail?path=' + encodeURIComponent(flatSkill))
+check('Windows skill body does not gain blank lines', detail.code === 200 && detail.payload?.body === 'first\nsecond\n')
+const sameCopy = await call('POST', '/api/dsh-mcp-skills/skills/duplicate', { path: flatSkill, name: 'windows' })
+check('duplicate with original name reports a conflict', sameCopy.code === 400)
 const ren = await call('POST', '/api/dsh-mcp-skills/skills/rename', {
   cwd: projectRoot,
   path: path.join(projectRoot, '.dsh', 'skills', 'demo-skill', 'SKILL.md'),

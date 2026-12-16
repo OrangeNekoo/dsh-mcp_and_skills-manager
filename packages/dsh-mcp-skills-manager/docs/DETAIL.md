@@ -27,24 +27,27 @@
 | 字段 | 说明 |
 | --- | --- |
 | 服务器名称 | `[A-Za-z0-9_-]{1,32}`，全局内唯一 |
-| 作用域 | 全局（写入 `~/.dsh/cordis.patch.yml`）或某个项目（写入本插件托管区） |
+| 作用域 | 全局（DSH 0.3 经 `mcp-manager` Settings 写入；旧版行回退到 `~/.dsh/cordis.patch.yml`）或某个项目（写入本插件托管区） |
 | 传输方式 | `stdio` 或 `streamable-http` |
 | stdio | 启动命令、逐行参数、环境变量、工作目录 |
 | streamable-http | 服务器 URL、请求头 |
 | 高级 | 启动超时、工具调用超时（留空则沿用 DSH 默认值） |
 | 启用服务器 | 保存后是否立即参与连接 |
 
-## 两种作用域的实现差异
+## 两种作用域与 DSH 0.3 适配
 
-- **全局 MCP** 是 `~/.dsh/cordis.patch.yml` 中一行 `@deepseek-ai/dsh-mcp-client` 配置，也就是 DSH 原生的 MCP 定义位置。本插件对该文件做 **行级手术**：只增删改目标那一行的 `config`/`disabled`，保留文件里的注释与其他 `!!js` 表达式。保存后需要重启 DSH 才会生效（页面上有提示）。
-- **项目级 MCP** 保存在 `~/.dsh/mcp-skills-manager/projects.json`。没有覆盖的项目直接继承用户 MCP，不会重复建立连接。配置了独有条目、停用或排除的项目有独立的 Agent 预设：独有连接挂载到该预设，停用或排除通过 DSH 的作用域工具限制实现。
+- **全局 MCP（0.3 默认）** 通过 DSH 的 `settings` 服务操作 `mcp-manager` 命名空间：新增、编辑、启停和重命名调用 `settings.mutate('mcp-manager', ...)` 写入 `servers` 字段，由 DSH 校验 schema 并合并基础层/用户层。插件不在请求里发送旧假设的 `serverName`，对 manager 条目也不会写入它不接受的 `mcp-client` 专属字段。重命名会先 `unset` 旧键再 `set` 新键；删除用户新增项使用 `unset`，删除从基础层继承的项会写入 `enabled: false` 并在响应中标记 `disabledInstead: true`。高级字段（`reconnect`、`oauth`、`toolLoading`、`expandTemplates`、超时等）即使不在界面中展示也会在保存时保留。
+- **旧版全局 MCP 行（兼容）** 指 `~/.dsh/cordis.patch.yml` 里已有的 `@deepseek-ai/dsh-mcp-client` 行。没有 `settings` 服务时（旧运行时或单测）仍走这条路径；有 `settings` 时旧行继续保留读写，本插件只对该文件做 **行级手术**：增删改目标行的 `config`/`disabled`，保留注释和其他表达式。新旧名称冲突（新建/重命名覆盖既有 manager 项或旧行）会被拒绝。
+- **项目级 MCP** 保存在 `~/.dsh/mcp-skills-manager/projects.json`。没有覆盖的项目直接继承用户 MCP，不会重复建立连接；有独有条目、停用或排除的项目使用独立的 Agent 预设，预设以随插件打包的 DSH 0.3 标准预设快照为基底（包含 `skill-filesystem` 及其嵌套 `!!js` 表达式、新版 `tool-fs`/`tool-document`/`tool-cordis` 等）。解析 YAML 时 `!!js` 会保留为 `{ __jsExpr: ... }` 对象，序列化时再还原为 `!!js`。
+- **0.3 接口变化**：项目工具统计优先调用 `ctx.tools.getAll()`（0.3 已移除 `tools.definitions()`）；预设注册改为兼容 `register()` 成功但 `list()` 中带 `broken` 诊断的行为，失败时会释放注册并显示「preset-error」，下一次同步可重试同一签名；项目 MCP 状态在旧状态读取器不可用时统计该预设作用域下可见的 `mcp__<name>__*` 工具数，从而兼容 `connectionStatusIn` 不再公开导出的 0.3 `mcp-client`。0.3 的 `waiting-authorization` 与 `failed.reason` 状态也会显示为相应错误信息。
 - 项目保存无需重启 DSH。会话需要使用页面提示的 Agent 预设才能应用项目配置；已打开的会话可能仍使用旧版预设，请重新选择，或开启新会话。
 
 ## 数据位置
 
 | 内容 | 路径 |
 | --- | --- |
-| 全局 MCP 定义 | `~/.dsh/cordis.patch.yml` |
+| 全局 MCP（0.3 manager） | DSH `settings` 的 `mcp-manager` 命名空间（用户层通常位于 `~/.dsh/cordis.patch.yml`） |
+| 旧版全局 MCP 行 | `~/.dsh/cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 行 |
 | 项目作用域 MCP | `~/.dsh/mcp-skills-manager/projects.json` |
 | 全局技能 | `~/.dsh/skills`、`~/.agents/skills` |
 | 项目技能 | `<项目>/.dsh/skills`、`<项目>/.agents/skills` |

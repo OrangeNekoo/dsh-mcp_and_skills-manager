@@ -27,6 +27,7 @@ step "client deep render" node tools/deep-render.mjs
 step "scope dispatch" node tools/scope-test.mjs
 step "cross project isolation" node tools/crossproject-test.mjs
 step "project inheritance and tool restriction" node tools/inheritance-test.mjs
+step "DSH 0.3 rc.2 compatibility" node tools/upgrade-rc2-test.mjs
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then
