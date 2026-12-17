@@ -52,7 +52,7 @@
 
 ## 使用与配置位置
 
-插件加载后，从 **设置 → MCP 与技能**进入管理页面。本仓库中的插件包为 `packages/dsh-mcp-skills-manager`；其清单目前标记为私有包，仓库未提供公开发布版的安装命令。
+在 DSH 插件管理器中选择 **添加插件 → Git 仓库**，填写 `https://github.com/OrangeNekoo/dsh-mcp_and_skills-manager`。如果使用本地检出，也可以选择 **本地目录**，指向 `packages/dsh-mcp-skills-manager`。插件加载后，从 **设置 → MCP 与技能**进入管理页面。
 
 | 数据 | 位置 |
 | --- | --- |

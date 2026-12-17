@@ -52,7 +52,7 @@ Projects without their own entries or overrides inherit user MCP servers directl
 
 ## Usage and configuration locations
 
-Once the plugin is loaded, open **Settings → MCP & Skills**. The plugin package is in `packages/dsh-mcp-skills-manager` in this repository. Its manifest currently marks it as private, and this repository does not provide an installation command for a public release.
+In the DSH plugin manager, choose **Add plugin → Git repository** and enter `https://github.com/OrangeNekoo/dsh-mcp_and_skills-manager`. For a local checkout, choose **Local directory** and select `packages/dsh-mcp-skills-manager`. Once loaded, open **Settings → MCP & Skills**.
 
 | Data | Location |
 | --- | --- |

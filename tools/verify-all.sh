@@ -17,6 +17,7 @@ step() {
 
 LIB=packages/dsh-mcp-skills-manager/lib
 
+step "Git repository bundle manifest" node tools/git-bundle-test.mjs
 step "syntax index.js" node --check "$LIB/index.js"
 step "syntax client.js" node --check "$LIB/client.js"
 step "syntax patch-yaml.js" node --check "$LIB/patch-yaml.js"
