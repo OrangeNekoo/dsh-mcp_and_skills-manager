@@ -6,19 +6,21 @@ Manage **MCP servers** and **Agent Skills** together in DeepSeek Harness (DSH) s
 
 The plugin works in the DSH desktop app and self-hosted Web UI and follows the DSH light and dark themes.
 
+The plugin is compatible with DSH ≥ 0.3.0 and has been verified on 0.3.0-rc.3.
+
 ## Features
 
-| Feature | Description |
-| --- | --- |
-| Skill management | Browse and search project and global skills, inspect their details, and rename, copy, or delete them. |
-| MCP management | Create, edit, enable, and disable servers, inspect connection status, and retry failed connections when supported. |
-| Per-project configuration | Manage project-specific servers and overrides for inherited user servers. |
+| Feature                   | Description                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Skill management          | Browse and search project and global skills, inspect their details, and rename, copy, or delete them.              |
+| MCP management            | Create, edit, enable, and disable servers, inspect connection status, and retry failed connections when supported. |
+| Per-project configuration | Manage project-specific servers and overrides for inherited user servers.                                          |
 
 ## Manage skills
 
-Open **Settings → MCP & Skills** and select the skills panel:
+Open **Settings → MCP & Skills** and select the **Skills** tab:
 
-- Browse project and global skills together; search by name, description, or source, and filter by all, project, or global scope.
+- Browse project and global skills together; search by name, description, or source, and filter by **All**, **Project**, or **User**.
 - Select a skill to inspect its frontmatter, body, and files in the same directory.
 - Right-click a skill to rename, copy, or delete it. Deletion requires confirmation.
 - Skill names must use kebab-case, such as `code-review`. Renaming also updates the `name` field in `SKILL.md`.
@@ -27,13 +29,13 @@ Operations are limited to managed skill directories. Copying does not overwrite 
 
 ## Manage MCP servers
 
-In the MCP panel, select **User configuration** to manage user-level servers. Create or open a server to configure:
+In the MCP panel, leave the project selector on its default to manage user-level servers; they are listed under **Global (shared by every project)**. Create or open a server to configure:
 
 - **stdio**: command, arguments, environment variables, and working directory.
 - **streamable-http**: server URL and request headers.
 - Enabled state, startup timeout, and tool-call timeout.
 
-Cards show connection status; failed connections that support independent reconnection can be retried. Server names use letters, digits, underscores, or hyphens and must be 1–32 characters long.
+Cards show connection status; failed connections that support independent reconnection can be retried. Server names use letters, digits, underscores, or hyphens, must be 1–32 characters long, and must be unique among user-level servers.
 
 In DSH 0.3, user-level MCP servers are stored through the `mcp-manager` Settings namespace. The plugin preserves and writes back DSH connection fields not shown in the editor (for example `reconnect`, `oauth`, `toolLoading`, and `expandTemplates`) so editing does not lose existing configuration. Deleting a server inherited from the base configuration disables it instead of trying to remove the base-layer definition.
 
@@ -54,19 +56,19 @@ Projects without their own entries or overrides inherit user MCP servers directl
 
 In the DSH plugin manager, choose **Add plugin → Git repository** and enter `https://github.com/OrangeNekoo/dsh-mcp_and_skills-manager`. For a local checkout, choose **Local directory** and select `packages/dsh-mcp-skills-manager`. Once loaded, open **Settings → MCP & Skills**.
 
-| Data | Location |
-| --- | --- |
-| User-level MCP (0.3) | DSH `mcp-manager` Settings namespace (the user layer is usually written by DSH to `~/.dsh/cordis.patch.yml`) |
-| Legacy row-based MCP (compatibility) | `@deepseek-ai/dsh-mcp-client` rows in `~/.dsh/cordis.patch.yml` |
-| Project MCP overrides | `~/.dsh/mcp-skills-manager/projects.json` |
-| Common global skill directories | `~/.dsh/skills`, `~/.agents/skills` |
-| Project skill directories | `<project>/.dsh/skills`, `<project>/.agents/skills` |
+| Data                                 | Location                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| User-level MCP (0.3)                 | DSH `mcp-manager` Settings namespace (the user layer is usually written by DSH to `~/.dsh/cordis.patch.yml`) |
+| Legacy row-based MCP (compatibility) | `@deepseek-ai/dsh-mcp-client` rows in `~/.dsh/cordis.patch.yml`                                              |
+| Project MCP overrides                | `~/.dsh/mcp-skills-manager/projects.json`                                                                      |
+| Common global skill directories      | `~/.dsh/skills`, `~/.agents/skills`                                                                          |
+| Project skill directories            | `<project>/.dsh/skills`, `<project>/.agents/skills`                                                          |
 
-These are default locations; actual paths depend on DSH configuration and environment. New user-level MCP entries are written through `settings.mutate('mcp-manager', ...)`, leaving validation, layering, and persistence to DSH. Legacy home-patch rows are still edited at the line level to preserve other settings, comments, and `!!js` expressions. Project presets are generated from the bundled DSH 0.3 standard-preset snapshot and retain nested `!!js` expressions such as skill directories.
+These are default locations; actual paths depend on DSH configuration and environment. `~` refers to `DSH_HOME` (default `~/.dsh`) and `DSH_AGENTS_HOME` (default `~/.agents`). New user-level MCP entries are written through `settings.mutate('mcp-manager', ...)`, leaving validation, layering, and persistence to DSH. Legacy home-patch rows are still edited at the line level to preserve other settings, comments, and `!!js` expressions. Project presets are generated from the bundled DSH 0.3 standard-preset snapshot and retain nested `!!js` expressions such as skill directories.
 
 ## Development and verification
 
-The main implementation lives in `packages/dsh-mcp-skills-manager/`: `lib/index.js` provides Host routes and project preset management, `lib/client.js` provides the settings UI, `lib/patch-yaml.js` edits YAML lines, and `locale/` contains the Chinese and English UI strings.
+The main implementation lives in `packages/dsh-mcp-skills-manager/`: `lib/index.js` provides Host routes and project preset management, `lib/client.js` provides the settings UI, `lib/patch-yaml.js` edits YAML lines, `lib/scope-guard.js` hides the tools of servers disabled or excluded for a project inside that project's preset, and `locale/` contains the Chinese and English UI strings.
 
 Run the repository checks:
 
@@ -74,7 +76,9 @@ Run the repository checks:
 bash tools/verify-all.sh
 ```
 
-The checks cover syntax, locale parity, theme tokens, Host routes, client rendering, scoped dispatch, project inheritance, and DSH 0.3 rc.2 compatibility (`tools/upgrade-rc2-test.mjs`). The theme-token comparison requires `.ref/src/fe-index.css` and is skipped if that file is absent. Host tests use temporary configuration and do not modify the user's MCP configuration.
+On Windows, run it in Git Bash; the WSL `bash` needs Node installed first.
+
+The checks cover the Git repository bundle manifest, syntax, locale parity, theme tokens, Host routes, client rendering, scoped dispatch, cross-project isolation, project inheritance, and DSH 0.3 rc.2 compatibility (`tools/upgrade-rc2-test.mjs`). The theme-token comparison requires `.ref/src/fe-index.css` and is skipped if that file is absent. Host tests use temporary configuration and do not modify the user's MCP configuration.
 
 ## Known limitations
 

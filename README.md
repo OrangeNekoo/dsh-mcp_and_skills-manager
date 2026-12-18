@@ -6,19 +6,21 @@
 
 插件适用于 DSH 桌面端和自部署 Web 界面，跟随 DSH 的明暗主题。
 
+插件兼容 DSH ≥ 0.3.0 的版本，已在 0.3.0-rc.3 上验证。
+
 ## 功能概览
 
-| 功能 | 说明 |
-| --- | --- |
-| Skill 管理 | 按项目或全局来源浏览、搜索，查看技能详情，重命名、复制或删除技能。 |
-| MCP 管理 | 创建、编辑、启用或停用服务器，查看连接状态，并在支持时重试失败的连接。 |
-| 项目独立配置 | 在用户配置之外，为每个项目管理独有服务器和继承项的覆盖。 |
+| 功能         | 说明                                                                   |
+| ------------ | ---------------------------------------------------------------------- |
+| Skill 管理   | 按项目或全局来源浏览、搜索，查看技能详情，重命名、复制或删除技能。     |
+| MCP 管理     | 创建、编辑、启用或停用服务器，查看连接状态，并在支持时重试失败的连接。 |
+| 项目独立配置 | 在用户配置之外，为每个项目管理独有服务器和继承项的覆盖。               |
 
 ## Skill 管理
 
 进入 **设置 → MCP 与技能**，选择技能面板：
 
-- 汇总项目级与全局技能，可按名称、描述或来源搜索，并按「全部 / 项目 / 全局」筛选。
+- 汇总项目级与全局技能，可按名称、描述或来源搜索，并按「全部 / 项目技能 / 用户技能」筛选。
 - 点击技能查看 frontmatter、正文及同目录文件。
 - 右键技能进行重命名、复制或删除；删除前需要确认。
 - 技能名称须使用 kebab-case，例如 `code-review`。重命名时会同步更新 `SKILL.md` 的 `name` 字段。
@@ -27,13 +29,13 @@
 
 ## MCP 服务器管理
 
-在 MCP 面板的「用户配置」中管理用户级服务器。新建或打开服务器后，可配置：
+在 MCP 面板中，项目下拉框保持默认项时管理用户级服务器，列表归入「全局（所有项目共用）」分组。新建或打开服务器后，可配置：
 
 - **stdio**：命令、参数、环境变量和工作目录。
 - **streamable-http**：服务器 URL 和请求头。
 - 启用状态、启动超时和工具调用超时。
 
-卡片显示连接状态；对支持独立重连的失败连接，可使用重试按钮。服务器名称使用字母、数字、下划线或连字符，长度为 1–32 个字符。
+卡片显示连接状态；对支持独立重连的失败连接，可使用重试按钮。服务器名称使用字母、数字、下划线或连字符，长度为 1–32 个字符，且全局内唯一。
 
 在 DSH 0.3 中，用户级 MCP 通过 DSH 的 `mcp-manager` Settings 命名空间保存。插件保留并回写界面上未展示的 DSH 连接字段（例如 `reconnect`、`oauth`、`toolLoading`、`expandTemplates`），避免编辑时丢失已有配置。从基础配置继承的服务器在插件中删除时会改为停用，而不会尝试移除基础层定义。
 
@@ -54,19 +56,19 @@
 
 在 DSH 插件管理器中选择 **添加插件 → Git 仓库**，填写 `https://github.com/OrangeNekoo/dsh-mcp_and_skills-manager`。如果使用本地检出，也可以选择 **本地目录**，指向 `packages/dsh-mcp-skills-manager`。插件加载后，从 **设置 → MCP 与技能**进入管理页面。
 
-| 数据 | 位置 |
-| --- | --- |
-| 用户级 MCP（0.3） | DSH `mcp-manager` Settings 命名空间（用户层通常由 DSH 写入 `~/.dsh/cordis.patch.yml`） |
-| 旧版单行 MCP（保留兼容） | `~/.dsh/cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 行 |
-| 项目级 MCP 覆盖 | `~/.dsh/mcp-skills-manager/projects.json` |
-| 常见全局技能目录 | `~/.dsh/skills`、`~/.agents/skills` |
-| 项目技能目录 | `<项目>/.dsh/skills`、`<项目>/.agents/skills` |
+| 数据                     | 位置                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| 用户级 MCP（0.3）        | DSH `mcp-manager` Settings 命名空间（用户层通常由 DSH 写入 `~/.dsh/cordis.patch.yml`） |
+| 旧版单行 MCP（保留兼容） | `~/.dsh/cordis.patch.yml` 中的 `@deepseek-ai/dsh-mcp-client` 行                        |
+| 项目级 MCP 覆盖          | `~/.dsh/mcp-skills-manager/projects.json`                                                |
+| 常见全局技能目录         | `~/.dsh/skills`、`~/.agents/skills`                                                    |
+| 项目技能目录             | `<项目>/.dsh/skills`、`<项目>/.agents/skills`                                          |
 
-上述为默认位置；实际路径取决于 DSH 配置和环境。新版全局 MCP 通过 `settings.mutate('mcp-manager', ...)` 写入，由 DSH 负责校验、分层和持久化；旧版 home patch 行继续采用行级修改，以保留其他配置、注释和 `!!js` 表达式。项目预设会从随插件打包的 DSH 0.3 标准预设快照生成，并保留技能目录等嵌套 `!!js` 表达式。
+上述为默认位置；实际路径取决于 DSH 配置和环境。`~` 指 `DSH_HOME`（默认 `~/.dsh`）与 `DSH_AGENTS_HOME`（默认 `~/.agents`）。新版全局 MCP 通过 `settings.mutate('mcp-manager', ...)` 写入，由 DSH 负责校验、分层和持久化；旧版 home patch 行继续采用行级修改，以保留其他配置、注释和 `!!js` 表达式。项目预设会从随插件打包的 DSH 0.3 标准预设快照生成，并保留技能目录等嵌套 `!!js` 表达式。
 
 ## 开发与验证
 
-主要实现位于 `packages/dsh-mcp-skills-manager/`：`lib/index.js` 提供 Host 路由与项目预设管理，`lib/client.js` 提供设置界面，`lib/patch-yaml.js` 负责 YAML 行级读写，`locale/` 包含中英文界面词条。
+主要实现位于 `packages/dsh-mcp-skills-manager/`：`lib/index.js` 提供 Host 路由与项目预设管理，`lib/client.js` 提供设置界面，`lib/patch-yaml.js` 负责 YAML 行级读写，`lib/scope-guard.js` 在项目预设内屏蔽该项目已停用或排除的服务器工具，`locale/` 包含中英文界面词条。
 
 运行仓库自检：
 
@@ -74,7 +76,9 @@
 bash tools/verify-all.sh
 ```
 
-自检覆盖语法、双语词条、主题 token、Host 路由、客户端渲染、作用域分发、项目继承以及 DSH 0.3 rc.2 兼容性（`tools/upgrade-rc2-test.mjs`）。主题 token 对比依赖 `.ref/src/fe-index.css`；该文件不存在时会跳过该项。Host 测试使用临时配置，不修改实际用户 MCP。
+Windows 上请用 Git Bash 运行；WSL 的 `bash` 需要先安装 Node。
+
+自检覆盖 Git 仓库组合包清单、语法、双语词条、主题 token、Host 路由、客户端渲染、作用域分发、跨项目隔离、项目继承以及 DSH 0.3 rc.2 兼容性（`tools/upgrade-rc2-test.mjs`）。主题 token 对比依赖 `.ref/src/fe-index.css`；该文件不存在时会跳过该项。Host 测试使用临时配置，不修改实际用户 MCP。
 
 ## 已知限制
 
