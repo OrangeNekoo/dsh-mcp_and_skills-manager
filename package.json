@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-mcp-skills-manager",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Visual manager for MCP servers and Skills inside DeepSeek Harness settings.",
   "main": "./packages/dsh-mcp-skills-manager/lib/index.js",

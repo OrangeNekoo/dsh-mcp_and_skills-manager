@@ -1461,6 +1461,80 @@ window.__ModuleLoader__.load({
         reload()
       }, [reload])
 
+      // MCP 的连接状态会自己变（预热、重连、进程重启），列表页要自己跟上，
+      // 不必等用户点「刷新」。只轮询轻量的 /mcp/status，不重建技能目录；
+      // 页面不可见时停表，切回来时立刻补一次。
+      const mcpRef = useRef([])
+      useEffect(() => {
+        mcpRef.current = state.mcp || []
+      }, [state.mcp])
+
+      useEffect(() => {
+        if (tab !== 'mcp') return undefined
+        let cancelled = false
+        let timer = 0
+        let busy = false
+        let failures = 0
+        let flagged = false
+        const query = projectRoot ? '?cwd=' + encodeURIComponent(projectRoot) : ''
+
+        const poll = async () => {
+          if (cancelled || busy || document.hidden) return
+          busy = true
+          try {
+            const payload = await api('/mcp/status' + query, { method: 'GET' })
+            if (cancelled) return
+            failures = 0
+            if (flagged) {
+              flagged = false
+              setFatal('')
+            }
+            setState((prev) => {
+              if (prev.loading) return prev
+              const mcp = payload.mcp || []
+              const projects = payload.projects || prev.projects
+              // 内容没变就不动 state，避免无谓重渲染打断弹层和输入。
+              if (JSON.stringify(prev.mcp) === JSON.stringify(mcp)
+                && JSON.stringify(prev.projects) === JSON.stringify(projects)) return prev
+              return { ...prev, mcp, projects }
+            })
+          } catch (err) {
+            // 偶发失败不弹横幅；连续失败才把真实原因亮出来。
+            failures += 1
+            if (!cancelled && failures >= 3) {
+              flagged = true
+              setFatal(String(err && err.message ? err.message : err))
+            }
+          } finally {
+            busy = false
+          }
+        }
+
+        const schedule = () => {
+          if (cancelled) return
+          clearTimeout(timer)
+          // 有条目在「连接中」时加密轮询，否则放慢到 6 秒。
+          const warming = mcpRef.current.some((server) => server.status && server.status.state === 'warming')
+          timer = setTimeout(() => { poll().finally(schedule) }, warming ? 2000 : 6000)
+        }
+
+        const wake = () => {
+          if (document.hidden) return
+          clearTimeout(timer)
+          poll().finally(schedule)
+        }
+
+        poll().finally(schedule)
+        document.addEventListener('visibilitychange', wake)
+        window.addEventListener('focus', wake)
+        return () => {
+          cancelled = true
+          clearTimeout(timer)
+          document.removeEventListener('visibilitychange', wake)
+          window.removeEventListener('focus', wake)
+        }
+      }, [tab, projectRoot])
+
       return h('div', { className: 'msm-root' },
         h('div', { className: 'msm-head' },
           h('div', { className: 'msm-title' }, t('title')),

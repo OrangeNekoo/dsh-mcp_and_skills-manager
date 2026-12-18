@@ -1357,16 +1357,17 @@ export function apply(ctx, config = {}) {
     return counts
   }
 
-  async function buildState(query) {
-    const cwd = query.get('cwd') || (() => {
+  function resolveCwd(query) {
+    return query.get('cwd') || (() => {
       try {
         return ctx.get('workingDirectory')?.get?.() || process.cwd()
       } catch {
         return process.cwd()
       }
     })()
+  }
 
-    /* skills */
+  async function collectSkills(cwd) {
     let skills = []
     let skillsError
     try {
@@ -1394,8 +1395,12 @@ export function apply(ctx, config = {}) {
     } catch (error) {
       skillsError = String(error?.message || error)
     }
+    return { skills, skillsError }
+  }
 
-    /* mcp */
+  // MCP 条目和项目列表。/state 与轮询用的 /mcp/status 共用这一段，
+  // 后者不重建技能目录，轮询代价才够低。
+  async function collectMcp(cwd) {
     const presetDiagnostics = await readPresetDiagnostics()
     const manager = mcpManager()
     let views = []
@@ -1414,6 +1419,7 @@ export function apply(ctx, config = {}) {
 
 
     const globals = []
+    let mcpError
     try {
       const { file, mcpRows } = await readGlobalRows()
       for (const row of mcpRows) {
@@ -1449,7 +1455,7 @@ export function apply(ctx, config = {}) {
         })
       }
     } catch (error) {
-      skillsError = skillsError || String(error?.message || error)
+      mcpError = String(error?.message || error)
     }
 
     const projects = await collectProjects(cwd)
@@ -1490,12 +1496,6 @@ export function apply(ctx, config = {}) {
     }
 
     return {
-      ok: true,
-      cwd,
-      home: dshHome(),
-      patchPath: homePatchPath(),
-      skills,
-      skillsError,
       mcp: [...globals, ...projectServers],
       projects: projects.map((p) => ({
         id: p.id,
@@ -1513,7 +1513,31 @@ export function apply(ctx, config = {}) {
           && Boolean(presetDiagnostics?.has(presetIdFor(p.id)))
           && !presetDiagnostics.get(presetIdFor(p.id)).broken,
       })),
+      error: mcpError,
     }
+  }
+
+  async function buildState(query) {
+    const cwd = resolveCwd(query)
+    const { skills, skillsError } = await collectSkills(cwd)
+    const { mcp, projects, error } = await collectMcp(cwd)
+    return {
+      ok: true,
+      cwd,
+      home: dshHome(),
+      patchPath: homePatchPath(),
+      skills,
+      skillsError: skillsError || error,
+      mcp,
+      projects,
+    }
+  }
+
+  // 状态轮询只返回会变的两块；技能目录留给显式刷新。
+  async function buildStatus(query) {
+    const cwd = resolveCwd(query)
+    const { mcp, projects, error } = await collectMcp(cwd)
+    return { ok: true, cwd, mcp, projects, mcpError: error || undefined }
   }
 
   /* -- mutations ---------------------------------------------------------- */
@@ -2006,6 +2030,7 @@ export function apply(ctx, config = {}) {
 
   const routes = [
     ['GET', '/state', async (req, res, url) => sendJson(res, 200, await buildState(url.searchParams))],
+    ['GET', '/mcp/status', async (req, res, url) => sendJson(res, 200, await buildStatus(url.searchParams))],
     ['POST', '/mcp/save', projectRoute(saveGlobalServer)],
     ['POST', '/mcp/delete', projectRoute(deleteGlobalServer)],
     ['POST', '/mcp/toggle', projectRoute(toggleGlobalServer)],
