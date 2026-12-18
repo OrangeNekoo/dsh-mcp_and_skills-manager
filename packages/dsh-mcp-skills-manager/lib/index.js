@@ -2076,16 +2076,23 @@ export function apply(ctx, config = {}) {
   const disposeRoute = ctx.webServer.register({
     kind: 'prefix',
     path: API_PREFIX,
-    handler: async (req, res) => {
-      const rejection = ctx.connection.requestRejection(req)
-      if (rejection !== undefined) {
-        sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'DSH authentication required' : 'DSH request origin or host is not trusted' })
-        return
-      }
-      const url = new URL(req.url || '/', 'http://127.0.0.1')
-      const suffix = url.pathname.slice(API_PREFIX.length) || '/'
-      const method = (req.method || 'GET').toUpperCase()
+    // The host admits the request before it calls the handler: with 'required' it
+    // applies its Host/Origin check and credential verifier, then passes the Peer.
+    auth: 'required',
+    handler: async (req, res, peer) => {
       try {
+        // Hosts before 0.3.0-rc.3 left the trust check to the route and exposed it
+        // as ctx.connection.requestRejection(req); they call the handler without a Peer.
+        if (peer === undefined && typeof ctx.connection?.requestRejection === 'function') {
+          const rejection = ctx.connection.requestRejection(req)
+          if (rejection !== undefined) {
+            sendJson(res, rejection, { ok: false, error: rejection === 401 ? 'DSH authentication required' : 'DSH request origin or host is not trusted' })
+            return
+          }
+        }
+        const url = new URL(req.url || '/', 'http://127.0.0.1')
+        const suffix = url.pathname.slice(API_PREFIX.length) || '/'
+        const method = (req.method || 'GET').toUpperCase()
         for (const [verb, routePath, handler] of routes) {
           if (verb !== method || routePath !== suffix) continue
           await handler(req, res, url)
